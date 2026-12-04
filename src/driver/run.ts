@@ -1,0 +1,246 @@
+import type { DrawdyElementSchema } from "@drawdy/driver-protocol";
+import { labelElement, strokeElement, type Tag } from "../lib/draw/elements.ts";
+import type { BoardTheme, Plan } from "../lib/draw/plan.ts";
+import { createSketcher, type Sketcher } from "../lib/draw/sketcher.ts";
+import { serial } from "../lib/fp.ts";
+import { placeBeside, union, type Rect } from "../lib/place.ts";
+import type { DrawStyle, RunInfo, Tone } from "../shared/protocol.ts";
+import { focus } from "./camera.ts";
+import { explain, type Ddp } from "./ddp.ts";
+import type { EngineClient } from "./engine-client.ts";
+import { readSource, type Source } from "./source.ts";
+
+export type RunnerDeps = {
+    ddp: Ddp;
+    generateId: () => string;
+    engine: EngineClient;
+    /** Tells the panel how the current drawing is going. */
+    report: (run: RunInfo | null) => void;
+    notify: (text: string, tone: Tone) => void;
+    /** The board's theme right now, so the pens read on it. */
+    theme: () => BoardTheme;
+};
+
+export type Runner = {
+    /** Draws the selection beside it. */
+    start: (style: DrawStyle) => Promise<void>;
+    stop: () => void;
+    /** Takes the last drawing off the board (one undo step brings it back). */
+    remove: () => Promise<void>;
+    current: () => RunInfo | null;
+};
+
+/** How often strokes go onto the board while the model writes; each batch is one undo step. */
+const FLUSH_EVERY_MS = 350;
+/** Elements per add command, so no single message gets huge. */
+const MAX_BATCH = 400;
+/** The panel hears about progress at most this often. */
+const REPORT_EVERY_MS = 300;
+
+const isFinite2 = ([x, y]: readonly [number, number]) => Number.isFinite(x) && Number.isFinite(y);
+
+/** Everything else near where the drawing could go, as rects to keep clear of. */
+const obstacles = async (ddp: Ddp, source: Source): Promise<Rect[]> => {
+    const { rect } = source;
+    const { drawdyElements } = await ddp.call("command:scene:query-rect", {
+        rect: { x: rect.x, y: rect.y - rect.height, width: rect.width * 40 + 4000, height: rect.height * 3 },
+        properties: ["type", "x", "y", "width", "height"],
+    });
+    const mine = new Set(source.ids);
+    // A frame around the picture is no reason to move out of it; what is in
+    // the frame still counts.
+    return drawdyElements.flatMap((e) =>
+        mine.has(e.id) || e.type === "frame" || e.x === undefined || e.y === undefined
+            ? []
+            : [{ x: e.x, y: e.y, width: e.width ?? 0, height: e.height ?? 0 }]
+    );
+};
+
+type Active = {
+    info: RunInfo;
+    ids: string[];
+    stopRequested: boolean;
+    finished: boolean;
+    /** Settles once the last strokes are on the board. */
+    done: Promise<void>;
+};
+
+/**
+ * For developers: with a `debug` entry in Draw Me's storage, each drawing's
+ * SVG is kept as `debug/svg`, to read back from the page's IndexedDB. Users
+ * never have the entry, so nothing is stored for them.
+ */
+const keepForDebugging = async (ddp: Ddp, svg: string) => {
+    const flag = await ddp.call("command:kv-storage:get", { key: "debug" }).catch(() => null);
+    if (flag?.got) await ddp.call("command:kv-storage:set", { key: "debug/svg", payload: { svg } }).catch(() => undefined);
+};
+
+export const createRunner = (deps: RunnerDeps): Runner => {
+    const { ddp, generateId, engine, report, notify, theme } = deps;
+    let active: Active | null = null;
+
+    let reportedAt = 0;
+    const tell = (force = false) => {
+        const now = Date.now();
+        if (!force && now - reportedAt < REPORT_EVERY_MS) return;
+        reportedAt = now;
+        report(active ? { ...active.info } : null);
+    };
+
+    const start = async (style: DrawStyle) => {
+        if (active && !active.finished) {
+            notify("Already drawing. Stop it first, or wait for it to finish.", "info");
+            return;
+        }
+        const source = await readSource(ddp);
+        if (!source) {
+            notify("Select a picture on the board first.", "info");
+            return;
+        }
+        const frame = placeBeside(source.rect, await obstacles(ddp, source).catch(() => []));
+        const runId = generateId();
+        const tag: Tag = { groupId: generateId(), meta: { drawme: { run: runId, style } } };
+        let settle = () => {};
+        const run: Active = {
+            info: {
+                id: runId,
+                phase: "reading",
+                style,
+                shapes: 0,
+                elements: 0,
+                startedAt: Date.now(),
+                onBoard: false,
+            },
+            ids: [],
+            stopRequested: false,
+            finished: false,
+            done: new Promise<void>((resolve) => {
+                settle = resolve;
+            }),
+        };
+        active = run;
+        tell(true);
+        void focus(ddp, union([source.rect, frame]), { durationMs: 600 });
+
+        // Strokes wait here until the next flush; flushes run one at a time.
+        let pending: DrawdyElementSchema[] = [];
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const queue = serial();
+        const flush = () =>
+            queue(async () => {
+                clearTimeout(timer);
+                timer = undefined;
+                while (pending.length > 0) {
+                    const batch = pending.slice(0, MAX_BATCH);
+                    pending = pending.slice(MAX_BATCH);
+                    await ddp.call("command:scene:add-drawdy-elements", { elements: batch });
+                    run.ids.push(...batch.map((e) => e.drawdyElementId));
+                    run.info.elements = run.ids.length;
+                    run.info.onBoard = true;
+                }
+                tell();
+            });
+        const scheduleFlush = () => {
+            timer ??= setTimeout(() => {
+                void flush().catch(fail);
+            }, FLUSH_EVERY_MS);
+        };
+
+        let sketcher: Sketcher | null = null;
+        /** The model's SVG so far, kept only for the debug hook below. */
+        let written = "";
+        const take = (plan: Plan) => {
+            for (const stroke of plan.strokes) {
+                if (stroke.points.length >= 2 && stroke.points.every(isFinite2)) {
+                    pending.push(strokeElement(stroke, generateId(), tag));
+                }
+            }
+            for (const label of plan.labels) {
+                if (label.text.trim()) pending.push(labelElement(label, generateId(), tag));
+            }
+            if (pending.length > 0) scheduleFlush();
+        };
+
+        const end = async (phase: RunInfo["phase"], message?: string) => {
+            if (run.finished) return;
+            run.finished = true;
+            void keepForDebugging(ddp, written);
+            await flush().catch((err: unknown) => {
+                phase = "failed";
+                message = explain(err);
+            });
+            run.info.phase = phase;
+            run.info.endedAt = Date.now();
+            if (message) run.info.message = message;
+            tell(true);
+            settle();
+        };
+        function fail(err: unknown) {
+            if (run.finished) return;
+            engine.stop(runId);
+            void end("failed", explain(err));
+        }
+
+        await engine.generate(
+            runId,
+            { image: source.image, crop: source.crop, kind: "auto" },
+            {
+                onStarted: (read) => {
+                    sketcher = createSketcher({
+                        frame,
+                        style,
+                        colorMode: read === "drawing" ? "ink" : "true",
+                        theme: theme(),
+                    });
+                    run.info.phase = "drawing";
+                    tell(true);
+                },
+                onText: (text) => {
+                    if (!sketcher || run.finished) return;
+                    written += text;
+                    take(sketcher.feed(text));
+                    run.info.shapes = sketcher.elements();
+                    tell();
+                    // The model is done once the SVG closes, and going in
+                    // circles if it writes the same elements again and again.
+                    if (sketcher.finished() || sketcher.repeating()) engine.stop(runId);
+                },
+                onDone: ({ stopped }) => {
+                    const looped = sketcher?.repeating() ?? false;
+                    if (looped) {
+                        void end("stopped", "Stopped when the model began repeating itself.");
+                    } else if (run.stopRequested) {
+                        void end("stopped");
+                    } else if (!sketcher || sketcher.elements() === 0) {
+                        void end("failed", "The model drew nothing for this picture. Try again, or try another picture.");
+                    } else {
+                        void end(stopped && !sketcher.finished() ? "stopped" : "done");
+                    }
+                },
+                onFailed: (message) => void end("failed", message),
+            }
+        );
+    };
+
+    const stop = () => {
+        if (!active || active.finished) return;
+        active.stopRequested = true;
+        engine.stop(active.info.id);
+    };
+
+    const remove = async () => {
+        const run = active;
+        if (!run) return;
+        if (!run.finished) {
+            stop();
+            await run.done;
+        }
+        if (run.ids.length === 0) return;
+        const { removed } = await ddp.call("command:scene:remove-drawdy-elements", { drawdyElementIds: run.ids });
+        run.info.onBoard = false;
+        tell(true);
+        if (removed === 0) notify("That drawing is no longer on the board.", "info");
+    };
+
+    return { start, stop, remove, current: () => (active ? { ...active.info } : null) };
+};
