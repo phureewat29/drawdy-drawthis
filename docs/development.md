@@ -1,15 +1,15 @@
-# Draw Me: developer guide
+# Draw This!: developer guide
 
-How Draw Me works, how to run it locally, and how to publish it. For what it
+How Draw This! works, how to run it locally, and how to publish it. For what it
 does and how to use it, see the [README](../README.md).
 
 ## Permissions
 
-| Permission | Why Draw Me asks |
+| Permission | Why Draw This! asks |
 | --- | --- |
 | `dom` | Shows the panel, its button and the right-click menu. |
 | `scene` | Reads the selected picture (or a snapshot of the selection), finds free space, adds the drawing, and removes it on request. |
-| `storage` | Keeps the model download on this device. If the user denies it, Draw Me still works, but downloads again each session. |
+| `storage` | Keeps the model download on this device. If the user denies it, Draw This! still works, but downloads again each session. |
 
 ## Test locally
 
@@ -17,7 +17,7 @@ does and how to use it, see the [README](../README.md).
    drawdy.io (development links are disabled on cloud boards), press `⌘K`,
    run **Add extension dev server** and enter `localhost:5173`. Drawdy
    reloads the extension on every save, which closes the panel: click the
-   Draw Me button to open the new version. The first time, Chrome asks
+   Draw This! button to open the new version. The first time, Chrome asks
    whether drawdy.io may reach your local network; allow it, and allow the
    permissions Drawdy asks for when the panel first opens.
 2. **Set it up once.** Paste a picture onto the board, open the panel and
@@ -32,26 +32,26 @@ does and how to use it, see the [README](../README.md).
 4. **Run what will ship.** `npm run preview` serves the artifact from step 3
    on `localhost:5174`. Remove the `localhost:5173` dev server first: both
    have the same extension id.
-5. **See what the model wrote.** Add a `debug` entry for Draw Me in the
+5. **See what the model wrote.** Add a `debug` entry for Draw This! in the
    drawdy.io tab's DevTools console. From then on each drawing's SVG is kept
    as `debug/svg`; read it back the same way, or delete the entry when done:
 
    ```js
    const db = await new Promise((ok) => (indexedDB.open("drawdy-driver-kv").onsuccess = (e) => ok(e.target.result)));
    db.transaction("kv", "readwrite").objectStore("kv")
-       .put({ id: "a.drawme\0debug", driverId: "a.drawme", key: "debug", payload: { on: true }, updatedAt: Date.now() });
-   // later: db.transaction("kv").objectStore("kv").get("a.drawme\0debug/svg").onsuccess = (e) => console.log(e.target.result.payload.svg);
+       .put({ id: "a.drawthis\0debug", driverId: "a.drawthis", key: "debug", payload: { on: true }, updatedAt: Date.now() });
+   // later: db.transaction("kv").objectStore("kv").get("a.drawthis\0debug/svg").onsuccess = (e) => console.log(e.target.result.payload.svg);
    ```
 
 6. **Start fresh.** **Remove download** in the panel deletes the model files.
    To also forget the settings, run this in the drawdy.io tab's DevTools
-   console (it deletes only Draw Me's entries), then reload:
+   console (it deletes only this extension's entries), then reload:
 
    ```js
    const db = await new Promise((ok) => (indexedDB.open("drawdy-driver-kv").onsuccess = (e) => ok(e.target.result)));
    const tx = db.transaction("kv", "readwrite");
    tx.objectStore("kv").getAll().onsuccess = (e) =>
-       e.target.result.filter((r) => r.driverId === "a.drawme").forEach((r) => tx.objectStore("kv").delete(r.id));
+       e.target.result.filter((r) => r.driverId === "a.drawthis").forEach((r) => tx.objectStore("kv").delete(r.id));
    ```
 
 ## How it works
@@ -59,18 +59,18 @@ does and how to use it, see the [README](../README.md).
 ```
 drawdy.io
 ├── extension host: sandboxed iframe → blob: worker
-│     Draw Me driver (src/index.ts, src/driver/)
+│     Draw This! driver (src/index.ts, src/driver/)
 │     reads the selection, places the drawing, turns SVG into strokes,
 │     adds them to the board, keeps the model files
 │                 ▲ messages, checked at runtime (src/shared/protocol.ts)
 │                 ▼
-└── Draw Me webview: sandboxed srcdoc iframe
+└── Draw This! webview: sandboxed srcdoc iframe
       panel UI + picture model on WebGPU (src/webview/)
 ```
 
 **Model.** An image-to-SVG vision-language model: a vision encoder reads the
 picture as a 2048 × 2048 square, and a small mixture-of-experts decoder
-writes SVG markup for it. Draw Me runs an ONNX build of it on transformers.js 4.3.2,
+writes SVG markup for it. Draw This! runs an ONNX build of it on transformers.js 4.3.2,
 pinned to a revision (see `MODEL` in `src/shared/protocol.ts`). On GPUs with
 `shader-f16` it loads half-precision weights (2.5 GB); elsewhere, full
 precision (3.5 GB). There is no WebAssembly fallback: a model this size is
@@ -141,7 +141,7 @@ landscape took 17), though its main shapes are down within about 5.
 6. `<text>` becomes handwriting text elements, preferring the model's OCR
    text (`data-ocr`) when present.
 7. The driver adds strokes in batches every 350 ms, grouped by one
-   `groupId` and tagged in `meta.drawme`. Each batch is one undo step.
+   `groupId` and tagged in `meta.drawThis`. Each batch is one undo step.
 
 The model sometimes repeats itself. If the same element appears 8 times in
 its last 60, the driver stops the drawing.
@@ -166,10 +166,10 @@ npm install
 npm run dev          # dev server with hot reload (see "Test locally")
 npm test             # Jest: SVG parsing, stroke planning, placement
 npm run typecheck
-npm run build        # dist/a-drawme.drawdyx
+npm run build        # dist/a-drawthis.drawdyx
 npm run check        # reproduce the marketplace build
 npm run preview      # serve the marketplace build to Drawdy
-npm run icons        # regenerate src/shared/icons.ts and assets/icon.png
+npm run icons        # rebuild src/shared/icons.ts and app-icon.ts
 npm run render -- out a.svg b.svg   # preview SVG files as strokes
 ```
 
@@ -184,6 +184,9 @@ src/
   lib/draw/            stroke planning, hatching, geometry, elements
   lib/                 placement, picture classifier, fp and guard helpers
 scripts/               marketplace check, preview server, icons, render
+assets/icon.png        the app icon's source artwork (256 px, under the
+                       marketplace's 256 KB limit); run `npm run icons`
+                       after replacing it
 ```
 
 **Code style.** Functional TypeScript: a pure core in `src/lib/`, factory
@@ -195,7 +198,7 @@ step.
 
 ## Publishing
 
-- `driverId` is `a.drawme`: namespaced, and clear of the reserved `drawdy.`
+- `driverId` is `a.drawthis`: namespaced, and clear of the reserved `drawdy.`
   prefix.
 - Run `npm run check`, push to a public GitHub repo, then `drawdy login` and
   `drawdy submit`; follow progress with `drawdy submissions`.

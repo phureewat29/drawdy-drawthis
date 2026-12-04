@@ -12,7 +12,7 @@ export type PanelDeps = {
 export type Panel = { dispatch: (event: PanelEvent) => void };
 
 /**
- * The Draw Me panel: the one-time download, then a style and a Draw button,
+ * The Draw This! panel: the one-time download, then a style and a Draw button,
  * with one line saying how the drawing is going. It renders from its state
  * after every event.
  *

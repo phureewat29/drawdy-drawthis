@@ -66,7 +66,7 @@ type Active = {
 };
 
 /**
- * For developers: with a `debug` entry in Draw Me's storage, each drawing's
+ * For developers: with a `debug` entry in the extension's storage, each drawing's
  * SVG is kept as `debug/svg`, to read back from the page's IndexedDB. Users
  * never have the entry, so nothing is stored for them.
  */
@@ -99,7 +99,7 @@ export const createRunner = (deps: RunnerDeps): Runner => {
         }
         const frame = placeBeside(source.rect, await obstacles(ddp, source).catch(() => []));
         const runId = generateId();
-        const tag: Tag = { groupId: generateId(), meta: { drawme: { run: runId, style } } };
+        const tag: Tag = { groupId: generateId(), meta: { drawThis: { run: runId, style } } };
         let settle = () => {};
         const run: Active = {
             info: {

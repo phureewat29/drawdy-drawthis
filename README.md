@@ -1,8 +1,8 @@
-# Draw Me
+# Draw This!
 
 **Select a picture and watch it get redrawn beside it, stroke by stroke.**
 
-Draw Me looks at a picture on your board and draws it again next to the
+Draw This! looks at a picture on your board and draws it again next to the
 original, by hand: outlines, hatching or paint, and handwritten labels for
 any text it reads. The drawing appears live, a shape at a time, and every
 stroke is an ordinary Drawdy pen stroke you can move, recolour or erase. It
@@ -21,18 +21,18 @@ runs in your browser.
 ## How to use it
 
 1. Select a picture on the board.
-2. Click the **Draw Me** button on the right edge of the board.
+2. Click the **Draw This!** button on the right edge of the board.
 3. Pick a style and press **Draw it**.
 
 The drawing appears to the right of the picture, at the same size, in a
 free spot. Press **Stop** at any time; what is drawn so far stays. When it
 is done, **Remove** takes it off the board.
 
-You can also right-click a picture and choose **Extension → Draw Me**. It
+You can also right-click a picture and choose **Extension → Draw This!**. It
 draws in the style you last picked.
 
 Select something other than a single picture, such as a few shapes, and
-Draw Me redraws how the selection looks.
+Draw This! redraws how the selection looks.
 
 ## Styles
 
@@ -42,7 +42,7 @@ Draw Me redraws how the selection looks.
 
 ## Colours
 
-Draw Me picks pens that show on your board. It tells drawings and photos
+Draw This! picks pens that show on your board. It tells drawings and photos
 apart by itself:
 
 - In a **drawing**, such as a diagram, chart or line art, black and grey
@@ -55,7 +55,7 @@ apart by itself:
 
 ## Getting started
 
-The first time, Draw Me asks to download its picture model, about 2.5 GB.
+The first time, Draw This! asks to download its picture model, about 2.5 GB.
 It downloads once and stays on this device, so later sessions start right
 away. An interrupted download picks up where it stopped. To free the space,
 click **Remove download** at the bottom of the panel.
@@ -77,7 +77,7 @@ click **Remove download** at the bottom of the panel.
 
 - **Board**: to read the selected picture and add the drawing.
 - **Interface**: for the panel, its button and the right-click menu.
-- **Storage**: to keep the download on this device. If you deny it, Draw Me
+- **Storage**: to keep the download on this device. If you deny it, Draw This!
   still works, but downloads the model again each session.
 
 ## Privacy

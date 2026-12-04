@@ -1,5 +1,5 @@
 /**
- * The few helpers Draw Me needs, es-toolkit style. Drawdy's marketplace
+ * The few helpers Draw This! needs, es-toolkit style. Drawdy's marketplace
  * build only lets an extension import `@drawdy/driver-protocol`, so they live
  * here instead of coming from npm.
  */

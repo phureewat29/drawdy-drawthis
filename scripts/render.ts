@@ -1,5 +1,5 @@
 /**
- * Draws SVG files the way Draw Me would, offline: streams each file through
+ * Draws SVG files the way Draw This! would, offline: streams each file through
  * the sketcher in random chunks, then renders the original and every style
  * side by side as one PNG, and prints stroke counts.
  *

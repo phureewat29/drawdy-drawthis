@@ -90,14 +90,14 @@ export const panelBody = (appIcon: string) => `
 
   <section id="unsupported" class="intro" hidden>
     <div class="mark">${appIcon}</div>
-    <h2>This browser can't run Draw Me</h2>
+    <h2>This browser can't run Draw This!</h2>
     <p id="unsupported-reason" class="muted"></p>
   </section>
 
   <section id="setup" class="intro" hidden>
     <div class="mark">${appIcon}</div>
     <h2>Redraw any picture by hand</h2>
-    <p class="muted">Select a picture and Draw Me redraws it beside it, stroke by stroke. It runs in your browser after a one-time download of <b id="setup-size">2.5 GB</b>.</p>
+    <p class="muted">Select a picture and watch it get redrawn beside it, stroke by stroke. It runs in your browser after a one-time download of <b id="setup-size">2.5 GB</b>.</p>
     <button id="download" class="action primary" type="button">${ICONS.download}<span id="download-label">Download</span></button>
     <div id="setup-progress" class="status" hidden>
       <div class="bar"><div></div></div>

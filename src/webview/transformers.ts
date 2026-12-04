@@ -1,5 +1,5 @@
 /**
- * The slice of the transformers.js 4 API Draw Me uses. The library itself is
+ * The slice of the transformers.js 4 API Draw This! uses. The library itself is
  * loaded at runtime (see engine.ts), so only these types are compiled in.
  */
 

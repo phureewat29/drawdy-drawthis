@@ -100,7 +100,7 @@ export const createEngineClient = (deps: { channel: Channel; store: Store }): En
                 const ok = await store.put(message.key, message.value).then(
                     () => true,
                     (err: unknown) => {
-                        console.warn(`[drawme] could not keep ${message.key}: ${err instanceof Error ? err.message : String(err)}`);
+                        console.warn(`[drawthis] could not keep ${message.key}: ${err instanceof Error ? err.message : String(err)}`);
                         return false;
                     }
                 );
@@ -110,7 +110,7 @@ export const createEngineClient = (deps: { channel: Channel; store: Store }): En
                 await store.delete(message.key);
                 return channel.post({ type: "store-done", requestId: message.requestId, ok: true });
             case "log":
-                return console[message.level](`[drawme] ${message.message}`);
+                return console[message.level](`[drawthis] ${message.message}`);
             default:
                 return;
         }

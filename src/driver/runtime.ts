@@ -11,12 +11,12 @@ import { createRunner } from "./run.ts";
 import { describeSelection } from "./source.ts";
 import { kvStore, setupFlag } from "./store.ts";
 
-const ACTION_BUTTON_ID = "drawme:open";
+const ACTION_BUTTON_ID = "drawthis:open";
 /** The extension's own icon, so the sidebar button matches the extensions list. */
 const ACTION_BUTTON_SVG = appIcon(20);
 
 export type Runtime = {
-    /** Registers Draw Me's button, menu and subscriptions. */
+    /** Registers the extension's button, menu and subscriptions. */
     start: () => Promise<void>;
     handle: (event: DriverSubscriptionEvent) => Promise<void>;
 };
@@ -25,7 +25,7 @@ export type Runtime = {
 const REGISTER_RETRIES_MS = [800, 2000, 4000, 8000, 15000];
 
 const UNREADABLE =
-    "Draw Me can't read this board without permission. Turn it on in Extensions › Draw Me › Manage permissions.";
+    "Draw This! can't read this board without permission. Turn it on in Extensions › Draw This! › Manage permissions.";
 
 const SETTINGS_KEY = "settings";
 const settingsRecord = g.object({ style: g.oneOf(DRAW_STYLES) });
@@ -35,7 +35,7 @@ const attempt = (label: string, step: () => Promise<unknown>): Promise<boolean> 
     step().then(
         () => true,
         (err: unknown) => {
-            console.warn(`[drawme] ${label} unavailable: ${err instanceof Error ? err.message : String(err)}`);
+            console.warn(`[drawthis] ${label} unavailable: ${err instanceof Error ? err.message : String(err)}`);
             return false;
         }
     );
@@ -76,7 +76,7 @@ export const createRuntime = (args: Parameters<DriverModule["activate"]>[0]): Ru
     }, 120);
 
     // The selection subscription starts with the panel, so Drawdy asks for
-    // the scene permission when the user first opens Draw Me, not on load.
+    // the scene permission when the user first opens Draw This!, not on load.
     let watching = false;
     const watchSelection = async () => {
         if (watching) return;
@@ -104,7 +104,7 @@ export const createRuntime = (args: Parameters<DriverModule["activate"]>[0]): Ru
         try {
             await job();
         } catch (err) {
-            console.error("[drawme]", err);
+            console.error("[drawthis]", err);
             notify(explain(err), "error");
         }
     };
@@ -118,7 +118,7 @@ export const createRuntime = (args: Parameters<DriverModule["activate"]>[0]): Ru
             safely(async () => {
                 await openPanel();
                 if (!setupDone) {
-                    notify("Draw Me needs its one-time download first. Choose Download above.", "info");
+                    notify("Draw This! needs its one-time download first. Choose Download above.", "info");
                     return;
                 }
                 await runner.start(style ?? settings.style);

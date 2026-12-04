@@ -2,7 +2,7 @@ import type { Rect } from "../lib/place.ts";
 import type { Crop, SelectionInfo } from "../shared/protocol.ts";
 import type { Ddp } from "./ddp.ts";
 
-/** What Draw Me draws from: pixels, and where they sit on the board. */
+/** What Draw This! draws from: pixels, and where they sit on the board. */
 export type Source = {
     /** The selected elements. */
     ids: string[];

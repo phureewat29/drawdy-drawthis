@@ -1,5 +1,5 @@
 /**
- * Draw Me's icon: a picture, and its hand-drawn copy taking shape beside it
+ * Draw This!'s icon: a picture, and its hand-drawn copy taking shape beside it
  * under a pencil. The same artwork as assets/icon.png (see scripts/icons.ts);
  * Drawdy shows it on the sidebar button, and the panel's setup card shows it too.
  */

@@ -1,6 +1,6 @@
 {
-    "driverId": "a.drawme",
-    "driverName": "Draw Me",
+    "driverId": "a.drawthis",
+    "driverName": "Draw This!",
     "driverVersion": "0.1.0",
     "description": "Select a picture and watch it get redrawn beside it with freehand strokes: sketch, hatch or paint. Runs in your browser.",
     "icon": "assets/icon.png",

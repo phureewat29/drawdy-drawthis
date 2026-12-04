@@ -1,5 +1,5 @@
 /**
- * Generates src/shared/icons.ts, the few Lucide icons Draw Me uses as inline
+ * Generates src/shared/icons.ts, the few Lucide icons Draw This! uses as inline
  * SVG strings (Drawdy's marketplace build allows no npm imports, so they are
  * copied in rather than imported), and renders assets/icon.png from the app
  * icon in src/shared/app-icon.ts.

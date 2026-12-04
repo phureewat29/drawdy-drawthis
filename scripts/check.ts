@@ -107,7 +107,7 @@ const bootAndOpenPanel = async (): Promise<string> => {
     await onEvent({
         type: "subscription:dom:element-clicked",
         subscriptionId: "check",
-        body: { domElementId: "drawme:open", clientX: 0, clientY: 0 },
+        body: { domElementId: "drawthis:open", clientX: 0, clientY: 0 },
     });
     if (!webview) throw new Error("opening the panel did not create a webview");
     return (webview as { html: string }).html;

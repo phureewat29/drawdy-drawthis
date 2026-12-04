@@ -1,5 +1,5 @@
 /**
- * Messages between the driver (Drawdy's extension worker) and the Draw Me
+ * Messages between the driver (Drawdy's extension worker) and the Draw This!
  * webview, which hosts the panel and the picture model.
  *
  * The model runs in the webview because Drawdy starts drivers from `blob:`

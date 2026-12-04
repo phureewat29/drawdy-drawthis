@@ -4,7 +4,7 @@ import { textWidth } from "./draw/plan.ts";
 import { classifyPixels } from "./picture.ts";
 import { gapFor, placeBeside, union } from "./place.ts";
 
-const tag = { groupId: "g1", meta: { drawme: { run: "r1" } } };
+const tag = { groupId: "g1", meta: { drawThis: { run: "r1" } } };
 
 describe("elements", () => {
     it("makes a freedraw with flat, rounded points and its bounds", () => {

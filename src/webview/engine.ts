@@ -290,10 +290,10 @@ export const createEngine = ({ config, post, onState, importModule, classifyPixe
         probed ??= (async () => {
             const gpu = (navigator as GpuNavigator).gpu;
             if (!gpu) {
-                return { reason: "Draw Me needs WebGPU, which this browser doesn't have. Try Chrome or Edge on a computer." };
+                return { reason: "Draw This! needs WebGPU, which this browser doesn't have. Try Chrome or Edge on a computer." };
             }
             const adapter = await gpu.requestAdapter({ powerPreference: "high-performance" }).catch(() => null);
-            if (!adapter) return { reason: "WebGPU is turned off or unavailable on this device, and Draw Me needs it." };
+            if (!adapter) return { reason: "WebGPU is turned off or unavailable on this device, and Draw This! needs it." };
             return { precision: adapter.features.has("shader-f16") ? ("fp16" as const) : ("fp32" as const) };
         })();
         return probed;

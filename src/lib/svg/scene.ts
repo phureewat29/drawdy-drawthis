@@ -1,5 +1,5 @@
 /**
- * Turns a drawable SVG element into what Draw Me can draw: filled and
+ * Turns a drawable SVG element into what Draw This! can draw: filled and
  * stroked outlines and text, in board coordinates. Paint servers become one
  * colour (a gradient's average, a pattern's ink); `use`, symbols and markers
  * are expanded in place.
