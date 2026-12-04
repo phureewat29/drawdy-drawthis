@@ -1,0 +1,175 @@
+import { describe, expect, it } from "@jest/globals";
+import { parseColor, toHex } from "./color.ts";
+import { createSvgStream, textContent } from "./document.ts";
+import { flatten, parsePath } from "./path.ts";
+import { createSceneReader, gradientAverage, type ShapePrimitive } from "./scene.ts";
+import { outlineOf } from "./shapes.ts";
+import { cascade, DEFAULT_STYLE } from "./style.ts";
+import { apply, fitViewBox, IDENTITY, parseTransform } from "./transform.ts";
+import { createXmlTokenizer } from "./xml.ts";
+
+/** Feeds `text` one character at a time, collecting every event. */
+const tokenizeByChar = (text: string) => {
+    const t = createXmlTokenizer();
+    return [...text].flatMap((ch) => t.feed(ch));
+};
+
+describe("xml tokenizer", () => {
+    it("reports each tag once, only when complete, however the text is split", () => {
+        const svg = `<svg viewBox="0 0 10 10"><!-- hi --><path d="M0 0L5 5" fill='red'/><text x="1">a &amp; b<tspan>c</tspan></text></svg>`;
+        const whole = createXmlTokenizer().feed(svg);
+        expect(tokenizeByChar(svg)).toEqual(whole);
+        expect(whole.map((e) => e.kind)).toEqual(["open", "open", "open", "text", "open", "text", "close", "close", "close"]);
+        expect(whole[1]).toMatchObject({ kind: "open", name: "path", selfClosing: true, attrs: { d: "M0 0L5 5", fill: "red" } });
+        expect(whole[3]).toEqual({ kind: "text", text: "a & b" });
+    });
+
+    it("keeps a '>' inside a quoted attribute in the tag", () => {
+        const [open] = createXmlTokenizer().feed(`<text data-ocr="a>b">`);
+        expect(open).toMatchObject({ kind: "open", attrs: { "data-ocr": "a>b" } });
+    });
+
+    it("holds back an unfinished tag", () => {
+        const t = createXmlTokenizer();
+        expect(t.feed(`<path d="M0 0`)).toEqual([]);
+        expect(t.pending()).toBe(`<path d="M0 0`);
+        expect(t.feed(` L1 1"/>`)).toHaveLength(1);
+    });
+
+    it("survives a stray quote, as a model sometimes writes", () => {
+        const svg = `<svg><mask id="m" maskurl(#f)"></mask><path d="M0 0L1 1"/><rect fill="red width="2"/><circle r="1"/></svg>`;
+        const opens = createXmlTokenizer()
+            .feed(svg)
+            .filter((e) => e.kind === "open")
+            .map((e) => (e.kind === "open" ? e.name : ""));
+        expect(opens).toEqual(["svg", "mask", "path", "rect", "circle"]);
+        expect(tokenizeByChar(svg)).toEqual(createXmlTokenizer().feed(svg));
+    });
+});
+
+describe("path data", () => {
+    it("reads relative commands, implicit linetos and closepath", () => {
+        const [sub] = parsePath("m10 10 5 0 0 5z");
+        expect(sub.start).toEqual([10, 10]);
+        expect(sub.segments.map((s) => s.to)).toEqual([
+            [15, 10],
+            [15, 15],
+        ]);
+        expect(sub.closed).toBe(true);
+    });
+
+    it("reads arc flags written without separators", () => {
+        const [sub] = parsePath("M0 0a10 10 0 0110 10");
+        const end = sub.segments.at(-1)!.to;
+        expect(end[0]).toBeCloseTo(10);
+        expect(end[1]).toBeCloseTo(10);
+        expect(sub.segments.every((s) => s.kind === "C")).toBe(true);
+    });
+
+    it("keeps what came before a syntax error", () => {
+        const subs = parsePath("M0 0 L10 0 L10 x 20 20");
+        expect(subs[0].segments).toHaveLength(1);
+    });
+
+    it("flattens a circle within tolerance", () => {
+        const [ring] = flatten(outlineOf("circle", { cx: "0", cy: "0", r: "100" }), 0.25);
+        expect(ring.closed).toBe(true);
+        for (const [x, y] of ring.points) expect(Math.abs(Math.hypot(x, y) - 100)).toBeLessThan(0.3);
+    });
+
+    it("rounds rect corners and drops empty rects", () => {
+        expect(outlineOf("rect", { width: "0", height: "10" })).toEqual([]);
+        const [rounded] = outlineOf("rect", { width: "20", height: "10", rx: "4" });
+        expect(rounded.segments.some((s) => s.kind === "C")).toBe(true);
+    });
+});
+
+describe("transforms and colours", () => {
+    it("composes transform lists left to right", () => {
+        const m = parseTransform("translate(10 0) scale(2)");
+        expect(apply(m, [1, 1])).toEqual([12, 2]);
+        expect(parseTransform("bogus(1)")).toEqual(IDENTITY);
+    });
+
+    it("fits a viewBox centred, keeping its aspect", () => {
+        const m = fitViewBox({ x: 0, y: 0, width: 200, height: 100 }, { x: 0, y: 0, width: 100, height: 100 });
+        expect(apply(m, [0, 0])).toEqual([0, 25]);
+        expect(apply(m, [200, 100])).toEqual([100, 75]);
+    });
+
+    it("parses CSS colour forms", () => {
+        expect(parseColor("#abc")).toEqual({ r: 0xaa, g: 0xbb, b: 0xcc, a: 1 });
+        expect(parseColor("rgb(255 0 0 / 50%)")).toEqual({ r: 255, g: 0, b: 0, a: 0.5 });
+        expect(toHex(parseColor("hsl(120, 100%, 25%)")!)).toBe("#008000");
+        expect(toHex(parseColor("rebeccapurple")!)).toBe("#663399");
+        expect(parseColor("url(#x)")).toBeNull();
+    });
+
+    it("inherits paint and multiplies opacity", () => {
+        const group = cascade(DEFAULT_STYLE, { fill: "red", opacity: "0.5" });
+        const child = cascade(group, { style: "opacity: .5; stroke: blue" });
+        expect(child.fill).toEqual({ kind: "color", color: { r: 255, g: 0, b: 0, a: 1 } });
+        expect(child.opacity).toBeCloseTo(0.25);
+        expect(child.stroke.kind).toBe("color");
+    });
+});
+
+describe("streaming document", () => {
+    const SVG = `<svg viewBox="0 0 100 100">
+        <defs>
+            <linearGradient id="g"><stop stop-color="#000"/><stop offset="1" stop-color="#fff"/></linearGradient>
+            <path id="dot" d="M0 0h4v4h-4z"/>
+        </defs>
+        <g transform="translate(10 10)" fill="url(#g)">
+            <rect width="10" height="10"/>
+            <use href="#dot" x="20" y="0"/>
+        </g>
+        <text x="50" y="90" data-ocr="H₂O">H<tspan>2</tspan>O</text>
+    </svg>`;
+
+    it("reports drawables as they complete, never what sits in defs", () => {
+        const stream = createSvgStream();
+        const names = [...SVG].flatMap((ch) => stream.feed(ch)).map((n) => n.name);
+        expect(names).toEqual(["rect", "use", "text"]);
+        expect(stream.finished()).toBe(true);
+    });
+
+    it("prefers the model's OCR text, and keeps tspans in order without it", () => {
+        const stream = createSvgStream();
+        const [withOcr] = stream.feed(SVG).filter((n) => n.name === "text");
+        expect(textContent(withOcr)).toBe("H₂O");
+        const plain = createSvgStream().feed(`<svg><text>H<tspan>2</tspan>O</text></svg>`)[0];
+        expect(textContent(plain)).toBe("H2O");
+    });
+
+    it("places shapes on the board with their group's transform and gradient", () => {
+        const stream = createSvgStream();
+        const nodes = stream.feed(SVG);
+        const reader = createSceneReader({
+            byId: (id) => stream.byId(id),
+            rootMatrix: fitViewBox({ x: 0, y: 0, width: 100, height: 100 }, { x: 0, y: 0, width: 200, height: 200 }),
+            tolerance: 0.5,
+        });
+        const [rect] = reader.primitivesOf(nodes[0]) as ShapePrimitive[];
+        expect(rect.outline[0].points[0]).toEqual([20, 20]);
+        expect(rect.fill?.color).toBe("#808080");
+        const [dot] = reader.primitivesOf(nodes[1]) as ShapePrimitive[];
+        expect(dot.outline[0].points[0]).toEqual([60, 20]);
+        expect(gradientAverage(stream.byId("g")!, stream.byId)).toMatchObject({ r: 127.5, g: 127.5, b: 127.5 });
+    });
+    it("applies <style> rules: over attributes, under the style attribute", () => {
+        const stream = createSvgStream();
+        const nodes = stream.feed(
+            `<svg viewBox="0 0 10 10"><defs><style><![CDATA[ /* ink */ .ink, g.x { fill: none; stroke: #050504 } #red { stroke: red } ]]></style></defs>` +
+                `<g class="ink"><path d="M0 0L5 5L9 0"/></g><path class="ink" fill="blue" d="M0 0L5 5"/>` +
+                `<path id="red" class="ink" d="M0 0L1 1"/><path class="ink" style="fill: green" d="M0 0L5 5L9 0"/></svg>`
+        );
+        const reader = createSceneReader({ byId: stream.byId, rules: stream.rules, rootMatrix: IDENTITY, tolerance: 0.5 });
+        const [grouped, classed, red, inline] = nodes.map((n) => reader.primitivesOf(n)[0] as ShapePrimitive);
+        expect(grouped.fill).toBeNull();
+        expect(grouped.stroke?.paint.color).toBe("#050504");
+        expect(classed.fill).toBeNull();
+        expect(red.stroke?.paint.color).toBe("#ff0000");
+        expect(inline.fill?.color).toBe("#008000");
+    });
+});

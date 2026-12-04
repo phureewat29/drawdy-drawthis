@@ -1,0 +1,153 @@
+/**
+ * An SVG document that grows as its text streams in. Each drawable element
+ * is reported once, the moment it is complete, so drawing can start long
+ * before the document ends. Elements keep their ancestors, which decide
+ * their style and placement.
+ */
+
+import { SHAPE_ELEMENTS } from "./shapes.ts";
+import { parseStylesheet, type CssRule } from "./style.ts";
+import { createXmlTokenizer } from "./xml.ts";
+
+export type SvgNode = {
+    name: string;
+    attrs: Record<string, string>;
+    children: SvgNode[];
+    parent: SvgNode | null;
+    /** For a text run (`#text`), its text. */
+    text: string;
+    closed: boolean;
+    /** The opening tag as written, for spotting repeats. */
+    raw: string;
+};
+
+/** Containers whose content is never drawn where it stands. */
+const NOT_RENDERED = new Set([
+    "defs",
+    "clipPath",
+    "mask",
+    "pattern",
+    "marker",
+    "symbol",
+    "linearGradient",
+    "radialGradient",
+    "filter",
+    "title",
+    "desc",
+    "style",
+    "metadata",
+    "script",
+    "foreignObject",
+]);
+
+const DRAWABLE = new Set([...SHAPE_ELEMENTS, "text", "use"]);
+
+/** Elements whose text content is drawn. */
+const TEXTUAL = new Set(["text", "tspan", "textPath"]);
+
+/** The name given to runs of text, kept as children so they stay in order with tspans. */
+export const TEXT_RUN = "#text";
+
+export type SvgStream = {
+    /** Feeds model output; returns the drawables it completed, in document order. */
+    feed: (chunk: string) => SvgNode[];
+    root: () => SvgNode | null;
+    byId: (id: string) => SvgNode | undefined;
+    /** Whether the root `<svg>` has closed: the document is complete. */
+    finished: () => boolean;
+    /** The rules of every `<style>` sheet closed so far. */
+    rules: () => readonly CssRule[];
+};
+
+export const isRendered = (node: SvgNode): boolean => {
+    for (let n = node.parent; n; n = n.parent) {
+        if (NOT_RENDERED.has(n.name)) return false;
+    }
+    return true;
+};
+
+/** Text of a `<text>` element: its own and its tspans', whitespace collapsed. */
+export const textContent = (node: SvgNode): string => {
+    const own = node.attrs["data-ocr"];
+    if (own) return own.trim();
+    const parts: string[] = [];
+    const walk = (n: SvgNode) => {
+        for (const c of n.children) {
+            if (c.name === TEXT_RUN) parts.push(c.text);
+            else if (TEXTUAL.has(c.name)) walk(c);
+        }
+    };
+    walk(node);
+    return parts.join("").replace(/\s+/g, " ").trim();
+};
+
+export const createSvgStream = (onRoot?: (root: SvgNode) => void): SvgStream => {
+    const tokenizer = createXmlTokenizer();
+    const ids = new Map<string, SvgNode>();
+    const stack: SvgNode[] = [];
+    let root: SvgNode | null = null;
+    let finished = false;
+    let rules: CssRule[] = [];
+
+    const close = (node: SvgNode, out: SvgNode[]) => {
+        node.closed = true;
+        if (node.name === "style") rules = [...rules, ...parseStylesheet(node.text, rules.length)];
+        if (DRAWABLE.has(node.name) && isRendered(node) && root !== null && isUnder(node, root)) out.push(node);
+        if (node === root) finished = true;
+    };
+    const isUnder = (node: SvgNode, ancestor: SvgNode) => {
+        for (let n: SvgNode | null = node; n; n = n.parent) if (n === ancestor) return true;
+        return false;
+    };
+
+    const feed = (chunk: string): SvgNode[] => {
+        const out: SvgNode[] = [];
+        if (finished) return out;
+        for (const event of tokenizer.feed(chunk)) {
+            if (finished) break;
+            switch (event.kind) {
+                case "open": {
+                    const parent = stack.at(-1) ?? null;
+                    // Nothing counts before the root <svg>: stray text or tags are skipped.
+                    if (!root && event.name !== "svg") break;
+                    const node: SvgNode = {
+                        name: event.name,
+                        attrs: event.attrs,
+                        children: [],
+                        parent,
+                        text: "",
+                        closed: false,
+                        raw: event.raw,
+                    };
+                    parent?.children.push(node);
+                    if (!root) {
+                        root = node;
+                        onRoot?.(node);
+                    }
+                    if (event.attrs.id && !ids.has(event.attrs.id)) ids.set(event.attrs.id, node);
+                    if (event.selfClosing) close(node, out);
+                    else stack.push(node);
+                    break;
+                }
+                case "close": {
+                    // Unbalanced tags are forgiven: close back to the matching one.
+                    const at = stack.map((n) => n.name).lastIndexOf(event.name);
+                    if (at < 0) break;
+                    while (stack.length > at) close(stack.pop()!, out);
+                    break;
+                }
+                case "text": {
+                    const top = stack.at(-1);
+                    if (top?.name === "style") top.text += event.text;
+                    else if (top && TEXTUAL.has(top.name)) {
+                        top.children.push({ name: TEXT_RUN, attrs: {}, children: [], parent: top, text: event.text, closed: true, raw: "" });
+                    }
+                    break;
+                }
+            }
+        }
+        return out;
+    };
+
+    return { feed, root: () => root, byId: (id) => ids.get(id), finished: () => finished, rules: () => rules };
+};

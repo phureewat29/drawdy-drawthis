@@ -1,0 +1,337 @@
+/**
+ * Turns a drawable SVG element into what Draw Me can draw: filled and
+ * stroked outlines and text, in board coordinates. Paint servers become one
+ * colour (a gradient's average, a pattern's ink); `use`, symbols and markers
+ * are expanded in place.
+ */
+
+import { mix, toHex, type Rgba } from "./color.ts";
+import { isRendered, textContent, type SvgNode } from "./document.ts";
+import { flatten, transformSubpaths, type Polyline } from "./path.ts";
+import { length, outlineOf, SHAPE_ELEMENTS } from "./shapes.ts";
+import {
+    cascade,
+    declarationsFor,
+    DEFAULT_STYLE,
+    parseStyleAttribute,
+    type ComputedStyle,
+    type CssRule,
+    type PaintRef,
+} from "./style.ts";
+import {
+    apply,
+    fitViewBox,
+    IDENTITY,
+    meanScale,
+    multiply,
+    parseNumbers,
+    parseTransform,
+    parseViewBox,
+    rotate,
+    scale,
+    translate,
+    type Matrix,
+    type Point,
+} from "./transform.ts";
+
+/** A colour as hex, and how opaque it ends up (colour alpha × opacities). */
+export type Paint = { color: string; alpha: number };
+
+export type Dash = "solid" | "dashed" | "dotted";
+
+export type ShapePrimitive = {
+    kind: "shape";
+    outline: Polyline[];
+    fill: Paint | null;
+    fillRule: "nonzero" | "evenodd";
+    stroke: { paint: Paint; width: number; dash: Dash } | null;
+};
+
+export type TextPrimitive = {
+    kind: "text";
+    /** The baseline's anchor point, in board coordinates. */
+    x: number;
+    y: number;
+    text: string;
+    fontSize: number;
+    paint: Paint;
+    anchor: "start" | "middle" | "end";
+    bold: boolean;
+};
+
+export type Primitive = ShapePrimitive | TextPrimitive;
+
+export type SceneContext = {
+    byId: (id: string) => SvgNode | undefined;
+    /** The document's `<style>` rules; they beat attributes and lose to `style`. */
+    rules?: () => readonly CssRule[];
+    /** Maps the root's user space (its viewBox) to the board. */
+    rootMatrix: Matrix;
+    /** How far a flattened curve may stray, in board units. */
+    tolerance: number;
+};
+
+const MAX_DEPTH = 8;
+
+const hrefOf = (node: SvgNode): string | null => {
+    const href = node.attrs.href ?? node.attrs["xlink:href"];
+    return href?.startsWith("#") ? href.slice(1) : null;
+};
+
+const stopColor = (stop: SvgNode): { offset: number; color: Rgba } | null => {
+    const declared = { ...stop.attrs, ...parseStyleAttribute(stop.attrs.style) };
+    const style = cascade(DEFAULT_STYLE, { fill: declared["stop-color"] ?? "black" });
+    if (style.fill.kind !== "color") return null;
+    const opacityText = declared["stop-opacity"];
+    const opacity = opacityText === undefined ? 1 : Math.min(1, Math.max(0, parseFloat(opacityText) * (opacityText.endsWith("%") ? 0.01 : 1)));
+    const offsetText = stop.attrs.offset ?? "0";
+    const raw = parseFloat(offsetText);
+    const offset = Number.isFinite(raw) ? Math.min(1, Math.max(0, offsetText.endsWith("%") ? raw / 100 : raw)) : 0;
+    return { offset, color: { ...style.fill.color, a: style.fill.color.a * (Number.isFinite(opacity) ? opacity : 1) } };
+};
+
+/** The average colour of a gradient over its length, stops linearly blended. */
+export const gradientAverage = (node: SvgNode, byId: SceneContext["byId"], depth = 0): Rgba | null => {
+    const stops = node.children.filter((c) => c.name === "stop").map(stopColor).filter((s) => s !== null);
+    if (stops.length === 0) {
+        const parent = hrefOf(node);
+        const ref = parent ? byId(parent) : undefined;
+        return ref && depth < MAX_DEPTH ? gradientAverage(ref, byId, depth + 1) : null;
+    }
+    // Offsets never go backwards: a smaller one takes the one before it.
+    let last = 0;
+    const ordered = stops.map((s) => {
+        last = Math.max(last, s.offset);
+        return { ...s, offset: last };
+    });
+    const parts: { color: Rgba; weight: number }[] = [];
+    parts.push({ color: ordered[0].color, weight: ordered[0].offset });
+    for (let i = 0; i + 1 < ordered.length; i++) {
+        const w = ordered[i + 1].offset - ordered[i].offset;
+        parts.push({ color: ordered[i].color, weight: w / 2 }, { color: ordered[i + 1].color, weight: w / 2 });
+    }
+    parts.push({ color: ordered[ordered.length - 1].color, weight: 1 - ordered[ordered.length - 1].offset });
+    return mix(parts.filter((p) => p.weight > 0)) ?? ordered[0].color;
+};
+
+/** A pattern's ink: the colour of the first thing it paints. */
+const patternInk = (node: SvgNode): Rgba | null => {
+    const walk = (n: SvgNode, style: ComputedStyle): Rgba | null => {
+        for (const child of n.children) {
+            const s = cascade(style, child.attrs);
+            if (SHAPE_ELEMENTS.has(child.name)) {
+                if (s.fill.kind === "color") return s.fill.color;
+                if (s.stroke.kind === "color") return s.stroke.color;
+            }
+            const inner = walk(child, s);
+            if (inner) return inner;
+        }
+        return null;
+    };
+    return walk(node, cascade(DEFAULT_STYLE, node.attrs));
+};
+
+const resolvePaint = (ref: PaintRef, style: ComputedStyle, opacity: number, byId: SceneContext["byId"]): Paint | null => {
+    let color: Rgba | null = null;
+    let weaken = 1;
+    switch (ref.kind) {
+        case "none":
+            return null;
+        case "color":
+            color = ref.color;
+            break;
+        case "current":
+            color = style.color;
+            break;
+        case "url": {
+            const server = byId(ref.id);
+            if (server?.name === "linearGradient" || server?.name === "radialGradient") {
+                color = gradientAverage(server, byId);
+            } else if (server?.name === "pattern") {
+                // Patterns are mostly texture (paper grain, grids): a light tint of their ink.
+                color = patternInk(server);
+                weaken = 0.3;
+            } else {
+                color = ref.fallback;
+            }
+        }
+    }
+    if (!color) return null;
+    const alpha = color.a * opacity * style.opacity * weaken;
+    return alpha > 0 ? { color: toHex(color), alpha } : null;
+};
+
+const dashOf = (dash: number[] | null, width: number): Dash => {
+    if (!dash) return "solid";
+    const on = dash[0] ?? 0;
+    return on <= Math.max(width * 1.5, 1.5) ? "dotted" : "dashed";
+};
+
+/** The transform a nested `<svg>` or `<symbol>` adds for its viewport. */
+const viewportMatrix = (node: SvgNode, width: number, height: number): Matrix => {
+    const vb = parseViewBox(node.attrs.viewBox);
+    const x = length(node.attrs.x);
+    const y = length(node.attrs.y);
+    if (!vb || !(width > 0 && height > 0)) return translate(x, y);
+    return fitViewBox(vb, { x, y, width, height });
+};
+
+const ownMatrix = (node: SvgNode, isRoot: boolean, ctx: SceneContext): Matrix => {
+    if (isRoot) return ctx.rootMatrix;
+    const own = parseTransform(node.attrs.transform);
+    if (node.name === "svg") {
+        return multiply(own, viewportMatrix(node, length(node.attrs.width), length(node.attrs.height)));
+    }
+    return own;
+};
+
+/** Style and placement inherited from a node's ancestors, cached per node. */
+export const createSceneReader = (ctx: SceneContext) => {
+    const cache = new WeakMap<SvgNode, { style: ComputedStyle; matrix: Matrix }>();
+
+    /** A node's attributes with its `<style>` rules folded in: attributes < rules < `style`. */
+    const declared = (node: SvgNode): Record<string, string> => {
+        const sheet = declarationsFor(ctx.rules?.() ?? [], node.name, node.attrs);
+        return Object.keys(sheet).length === 0 ? node.attrs : { ...node.attrs, ...sheet, style: node.attrs.style ?? "" };
+    };
+
+    const contextOf = (node: SvgNode): { style: ComputedStyle; matrix: Matrix } => {
+        const hit = cache.get(node);
+        if (hit) return hit;
+        const parent = node.parent ? contextOf(node.parent) : { style: DEFAULT_STYLE, matrix: IDENTITY };
+        const result = {
+            style: cascade(parent.style, declared(node)),
+            matrix: multiply(parent.matrix, ownMatrix(node, node.parent === null, ctx)),
+        };
+        // Attributes are final once the opening tag is read, so this never goes stale.
+        cache.set(node, result);
+        return result;
+    };
+
+    const shapePrimitive = (node: SvgNode, style: ComputedStyle, m: Matrix, depth: number): Primitive[] => {
+        const subpaths = outlineOf(node.name, node.attrs);
+        if (subpaths.length === 0) return [];
+        const outline = flatten(transformSubpaths(subpaths, m), ctx.tolerance).filter((p) => p.points.length > 0);
+        // Lines and polylines are never filled.
+        const fillable = node.name !== "line" && node.name !== "polyline";
+        const fill = fillable ? resolvePaint(style.fill, style, style.fillOpacity, ctx.byId) : null;
+        const strokePaint = resolvePaint(style.stroke, style, style.strokeOpacity, ctx.byId);
+        const width = style.strokeWidth * meanScale(m);
+        const stroke = strokePaint && width > 0 ? { paint: strokePaint, width, dash: dashOf(style.dash, width) } : null;
+        const own: Primitive[] = fill || stroke ? [{ kind: "shape", outline, fill, fillRule: style.fillRule, stroke }] : [];
+        return [...own, ...markers(subpaths.length > 0 ? outline : [], style, m, depth)];
+    };
+
+    /** Marker content placed at the path's first or last vertex, as the spec lays it out. */
+    const markers = (outline: Polyline[], style: ComputedStyle, m: Matrix, depth: number): Primitive[] => {
+        if (depth >= MAX_DEPTH || (!style.markerStart && !style.markerEnd)) return [];
+        const open = outline.filter((p) => p.points.length >= 2);
+        const first = open[0];
+        const last = open[open.length - 1];
+        const place = (id: string | null, at: Point | undefined, toward: Point | undefined, start: boolean): Primitive[] => {
+            const marker = id ? ctx.byId(id) : undefined;
+            if (!marker || marker.name !== "marker" || !at || !toward) return [];
+            const orientAttr = marker.attrs.orient ?? "0";
+            const direction = (Math.atan2(at[1] - toward[1], at[0] - toward[0]) * 180) / Math.PI;
+            const angle =
+                orientAttr === "auto"
+                    ? start
+                        ? direction + 180
+                        : direction
+                    : orientAttr === "auto-start-reverse"
+                      ? direction
+                      : parseFloat(orientAttr) || 0;
+            const units = marker.attrs.markerUnits === "userSpaceOnUse" ? 1 : style.strokeWidth * meanScale(m);
+            const mw = length(marker.attrs.markerWidth, 3);
+            const mh = length(marker.attrs.markerHeight, 3);
+            const vb = parseViewBox(marker.attrs.viewBox);
+            const fit = vb ? fitViewBox(vb, { x: 0, y: 0, width: mw, height: mh }) : IDENTITY;
+            const ref = apply(fit, [length(marker.attrs.refX), length(marker.attrs.refY)]);
+            const placed = multiply(
+                translate(at[0], at[1]),
+                multiply(rotate(angle), multiply(scale(units), multiply(translate(-ref[0], -ref[1]), fit)))
+            );
+            const markerStyle = cascade(DEFAULT_STYLE, declared(marker));
+            return marker.children.flatMap((c) => renderNode(c, markerStyle, placed, depth + 1));
+        };
+        const startPoints = first?.points;
+        const endPoints = last?.points;
+        return [
+            ...place(style.markerStart, startPoints?.[0], startPoints?.[1], true),
+            ...place(style.markerEnd, endPoints?.at(-1), endPoints?.at(-2), false),
+        ];
+    };
+
+    const textPrimitive = (node: SvgNode, style: ComputedStyle, m: Matrix): Primitive[] => {
+        const text = textContent(node);
+        if (!text) return [];
+        const firstSpan = node.children.find((c) => c.name === "tspan");
+        const x = parseNumbers(node.attrs.x ?? firstSpan?.attrs.x ?? "0")[0] ?? 0;
+        const y = parseNumbers(node.attrs.y ?? firstSpan?.attrs.y ?? "0")[0] ?? 0;
+        const dy = parseNumbers(node.attrs.dy ?? "")[0] ?? 0;
+        const paint = resolvePaint(style.fill, style, style.fillOpacity, ctx.byId);
+        if (!paint) return [];
+        const [bx, by] = apply(m, [x, y + dy]);
+        return [
+            {
+                kind: "text",
+                x: bx,
+                y: by,
+                text,
+                fontSize: style.fontSize * meanScale(m),
+                paint,
+                anchor: style.textAnchor,
+                bold: style.fontWeight >= 600,
+            },
+        ];
+    };
+
+    const useInstance = (node: SvgNode, style: ComputedStyle, m: Matrix, depth: number): Primitive[] => {
+        const id = hrefOf(node);
+        const ref = id ? ctx.byId(id) : undefined;
+        if (!ref || depth >= MAX_DEPTH) return [];
+        const placed = multiply(m, translate(length(node.attrs.x), length(node.attrs.y)));
+        if (ref.name === "symbol") {
+            const vb = parseViewBox(ref.attrs.viewBox);
+            const width = node.attrs.width !== undefined ? length(node.attrs.width) : (vb?.width ?? 0);
+            const height = node.attrs.height !== undefined ? length(node.attrs.height) : (vb?.height ?? 0);
+            const inner = vb && width > 0 && height > 0 ? fitViewBox(vb, { x: 0, y: 0, width, height }) : IDENTITY;
+            const symbolStyle = cascade(style, declared(ref));
+            const at = multiply(placed, inner);
+            return ref.children.flatMap((c) => renderNode(c, symbolStyle, at, depth + 1));
+        }
+        return renderNode(ref, style, placed, depth + 1);
+    };
+
+    /** Draws `node` given its parent's style and placement. */
+    const renderNode = (node: SvgNode, parentStyle: ComputedStyle, parentMatrix: Matrix, depth: number): Primitive[] => {
+        if (depth > MAX_DEPTH) return [];
+        const style = cascade(parentStyle, declared(node));
+        if (style.hidden) return [];
+        const m = multiply(parentMatrix, ownMatrix(node, false, ctx));
+        if (SHAPE_ELEMENTS.has(node.name)) return shapePrimitive(node, style, m, depth);
+        switch (node.name) {
+            case "text":
+                return textPrimitive(node, style, m);
+            case "use":
+                return useInstance(node, style, m, depth);
+            case "g":
+            case "a":
+            case "switch":
+            case "svg":
+                return node.children.flatMap((c) => renderNode(c, style, m, depth + 1));
+            default:
+                return [];
+        }
+    };
+
+    /** The primitives for one drawable the stream reported. */
+    const primitivesOf = (node: SvgNode): Primitive[] => {
+        if (!isRendered(node) || !node.parent) return [];
+        const parent = contextOf(node.parent);
+        if (parent.style.hidden) return [];
+        return renderNode(node, parent.style, parent.matrix, 0);
+    };
+
+    return { primitivesOf };
+};
