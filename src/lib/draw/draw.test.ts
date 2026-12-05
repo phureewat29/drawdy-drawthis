@@ -228,9 +228,9 @@ describe("plan", () => {
             expect(planPrimitive(surface, 0, ON_PAPER("dark")).strokes).toEqual([]);
             expect(surfaceOf(surface, FRAME, "#ffffff")).toBe(color);
         }
-        // A sheet photographed on a desk: only its edge, and what follows sits on it.
+        // A sheet photographed on a desk: left out, edge and all, and what follows sits on it.
         const sheet = shape("#efe9dc", square(150, 100, 300));
-        expect(planPrimitive(sheet, 0, { theme: "dark", frame: FRAME, surface: "#4a3b2c" }).strokes).toHaveLength(1);
+        expect(planPrimitive(sheet, 0, { theme: "dark", frame: FRAME, surface: "#4a3b2c" }).strokes).toEqual([]);
         expect(surfaceOf(sheet, FRAME, "#4a3b2c")).toBe("#efe9dc");
         // A tinted panel on a page is darker than the page, so it is not paper.
         expect(surfaceOf(shape("#e6b8af", square(150, 100, 300)), FRAME, "#ffffff")).toBeNull();
@@ -238,17 +238,37 @@ describe("plan", () => {
         expect(planPrimitive(shape("#fdfdfd", square(100, 100, 50)), 0, ON_PAPER()).strokes).toEqual([]);
     });
 
+    it("leaves out the page's ruled lines and margin, and keeps lines drawn on it", () => {
+        const line = (points: Point[], color: string, alpha = 1) => ({
+            kind: "shape" as const,
+            outline: [{ points, closed: false }],
+            fill: null,
+            fillRule: "nonzero" as const,
+            stroke: { paint: { color, alpha }, width: 1, dash: "solid" as const },
+        });
+        const onPaper: PlanOptions = { theme: "dark", frame: FRAME, surface: "#eceee8" };
+        // Ruled lines across the page, and the red margin down it.
+        expect(planPrimitive(line([[0, 150], [600, 146]], "#a8c4d1", 0.65), 0, onPaper).strokes).toEqual([]);
+        expect(planPrimitive(line([[70, 20], [74, 580]], "#d99c9b", 0.65), 0, onPaper).strokes).toEqual([]);
+        // A ruled line drawn as a thin band.
+        expect(planPrimitive(shape("#c6d6dd", [[0, 300], [600, 300], [600, 301], [0, 301]]), 0, onPaper).strokes).toEqual([]);
+        // A pen line across the page, and a short pale one, are drawn.
+        expect(planPrimitive(line([[0, 150], [600, 146]], "#24427a"), 0, onPaper).strokes).toHaveLength(1);
+        expect(planPrimitive(line([[100, 150], [300, 146]], "#a8c4d1", 0.65), 0, onPaper).strokes).toHaveLength(1);
+    });
+
     it("leaves out lines too faint to see, like wood grain", () => {
-        const grain = (alpha: number) => ({
+        const line = (alpha: number, color = "#5e3d25") => ({
             kind: "shape" as const,
             outline: [{ points: [[0, 300], [600, 296]] as Point[], closed: false }],
             fill: null,
             fillRule: "nonzero" as const,
-            stroke: { paint: { color: "#5e3d25", alpha }, width: 2, dash: "solid" as const },
+            stroke: { paint: { color, alpha }, width: 2, dash: "solid" as const },
         });
         const onWood: PlanOptions = { theme: "dark", frame: FRAME, surface: "#80552e" };
-        expect(planPrimitive(grain(0.18), 0, onWood).strokes).toEqual([]);
-        expect(planPrimitive(grain(1), 0, onWood).strokes).toHaveLength(1);
+        expect(planPrimitive(line(0.18), 0, onWood).strokes).toEqual([]);
+        // A line that stands out from the wood is drawn.
+        expect(planPrimitive(line(1, "#f2f2f2"), 0, onWood).strokes).toHaveLength(1);
     });
 
     it("draws black and grey in theme ink, as strong as they stand out from the surface", () => {
@@ -278,14 +298,41 @@ describe("plan", () => {
         expect(parseInt(navy.slice(5, 7), 16)).toBeGreaterThan(parseInt(navy.slice(1, 3), 16));
     });
 
+    const text = (angle: number, extra: { text?: string; textLength?: number; fontSize?: number } = {}) => ({
+        kind: "text" as const,
+        x: 300,
+        y: 300,
+        text: "1050",
+        fontSize: 10,
+        paint: { color: "#000", alpha: 1 },
+        anchor: "start" as const,
+        bold: false,
+        angle,
+        letterSpacing: 0,
+        ...extra,
+    });
+
     it("lays turned text level, centred where it was", () => {
-        const text = (angle: number) => ({ kind: "text" as const, x: 300, y: 300, text: "1050", fontSize: 10, paint: { color: "#000", alpha: 1 }, anchor: "start" as const, bold: false, angle });
         const [label] = planPrimitive(text(-Math.PI / 2), 0, ON_PAPER()).labels;
-        // Running up from (300, 300), its middle is about (296.5, 288).
+        // Running up from (300, 300) about 22 long, its middle is about (296.5, 289).
         expect(label.x + label.width / 2).toBeCloseTo(296.5, 0);
-        expect(label.y + 5.5).toBeCloseTo(300 - 12.4, 0);
+        expect(label.y + label.fontSize * 0.55).toBeCloseTo(289, 0);
         expect(label.align).toBe("center");
-        expect(planPrimitive(text(0), 0, ON_PAPER()).labels[0]).toMatchObject({ x: 300, y: 291, align: "left" });
+        const level = planPrimitive(text(0), 0, ON_PAPER()).labels[0];
+        expect(level.x).toBeCloseTo(300, 5);
+        expect(level.align).toBe("left");
+    });
+
+    it("writes text no wider than the picture gives it", () => {
+        // The picture squeezes 26 characters into 280 units; the board's handwriting is wider.
+        const [squeezed] = planPrimitive(text(0, { text: "4. Ask Lee about the venue", textLength: 280, fontSize: 25 }), 0, { ...ON_PAPER(), frame: { x: 0, y: 0, width: 1200, height: 600 } }).labels;
+        expect(squeezed.fontSize).toBeLessThan(25);
+        expect(squeezed.width).toBeCloseTo(280, 5);
+        // Its left edge stays where the picture starts it.
+        expect(squeezed.x).toBeCloseTo(300, 5);
+        // Room to spare: written at its own size.
+        const [roomy] = planPrimitive(text(0, { text: "Hi", textLength: 80 }), 0, ON_PAPER()).labels;
+        expect(roomy.fontSize).toBe(10);
     });
 });
 
@@ -334,6 +381,52 @@ describe("sketcher", () => {
         sketcher.feed(`<svg viewBox="0 0 10 10">` + `<path d="M1 1L5 5" stroke="red"/>`.repeat(12));
         expect(sketcher.repeating()).toBe(true);
         expect(sketcher.repeated()).toBe(`<path d="M1 1L5 5" stroke="red"/>`);
+    });
+
+    it("draws a photographed board's writing, without its frame, tray or the wall around it", () => {
+        const sketcher = createSketcher({ frame: FRAME, theme: "dark" });
+        const { strokes, labels } = sketcher.feed(
+            `<svg viewBox="0 0 600 600"><defs><linearGradient id="lit"><stop stop-color="#f4f5f5"/><stop offset="1" stop-color="#d9dcdd"/></linearGradient>` +
+                `<linearGradient id="metal"><stop stop-color="#c0c4c6"/><stop offset="1" stop-color="#a6abad"/></linearGradient></defs>` +
+                `<rect width="600" height="600" fill="#a39f94"/>` +
+                // The board, then its frame along the edge, the tray under it with a marker on it.
+                `<path d="M40 60 560 50 570 500 50 510Z" fill="url(#lit)"/>` +
+                `<path d="M40 60 560 50 560 58 40 68Z" fill="url(#metal)"/>` +
+                `<path d="M150 505 450 498 451 512 151 519Z" fill="#b4b8b9"/>` +
+                `<path d="M200 502 240 501 240 507 200 508Z" fill="#1d55c7"/>` +
+                // A clock on the wall beside it, and a sign.
+                `<circle cx="585" cy="30" r="10" fill="none" stroke="#222"/><text x="560" y="590" font-size="12">EXIT</text>` +
+                // What is written on the board.
+                `<path d="M100 150 300 150" stroke="#2054b4" stroke-width="4"/><path d="M120 200 220 200 220 260 120 260Z" fill="none" stroke="#303232" stroke-width="3"/>` +
+                `<text x="100" y="130" font-size="30">Sprint 14 plan</text></svg>`
+        );
+        expect(labels.map((l) => l.text)).toEqual(["Sprint 14 plan"]);
+        const xs = strokes.flatMap((st) => st.points.map((p) => p[0]));
+        const ys = strokes.flatMap((st) => st.points.map((p) => p[1]));
+        expect(Math.min(...xs)).toBeGreaterThan(90);
+        expect(Math.max(...xs)).toBeLessThan(310);
+        expect(Math.min(...ys)).toBeGreaterThan(140);
+        expect(Math.max(...ys)).toBeLessThan(270);
+    });
+
+    it("keeps a plan's walls along the edge of a room's flat floor colour", () => {
+        const sketcher = createSketcher({ frame: FRAME, theme: "dark" });
+        const { strokes } = sketcher.feed(
+            `<svg viewBox="0 0 600 600"><rect x="50" y="50" width="500" height="500" fill="#f3efe6"/>` +
+                `<path d="M50 50H550V550H50Z" fill="none" stroke="#222" stroke-width="9"/></svg>`
+        );
+        expect(strokes.length).toBeGreaterThan(0);
+    });
+
+    it("writes words the picture packs close without touching", () => {
+        const sketcher = createSketcher({ frame: FRAME, theme: "light" });
+        // Two words a little apart in the picture's font, which the board's handwriting would run together.
+        const { labels } = sketcher.feed(
+            `<svg viewBox="0 0 600 600"><text x="100" y="300" font-size="30">Budget</text><text x="214" y="300" font-size="30">approved</text></svg>`
+        );
+        expect(labels).toHaveLength(2);
+        const [a, b] = labels;
+        expect(a.x + a.width).toBeLessThan(b.x);
     });
 
     it("writes the same words in the same place once", () => {

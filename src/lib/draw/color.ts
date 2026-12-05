@@ -158,6 +158,12 @@ export const isPaperOn = (color: string, under: string): boolean => {
     return lab !== null && back !== null && lab.L >= PAPER.lightness && Math.hypot(lab.a, lab.b) <= PAPER.chroma && lab.L >= back.L + PAPER.lift;
 };
 
+/** How colourful a colour is (OKLab chroma): about 0 for greys, 0.1 and up for clear hues. */
+export const chroma = (color: string): number => {
+    const lab = labOf(color);
+    return lab ? Math.hypot(lab.a, lab.b) : 0;
+};
+
 /** `color` laid over `under` at `alpha`, as it looks. */
 export const over = (color: string, alpha: number, under: string): string => {
     const [c, b] = [parseColor(color), parseColor(under)];

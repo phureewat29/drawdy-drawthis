@@ -96,8 +96,26 @@ const baselineShift = (n: SvgNode): number => {
     return -Math.sign(parseFloat(value) || 0);
 };
 
-/** Text of a `<text>` element: its own and its tspans', whitespace collapsed. */
-export const textContent = (node: SvgNode): string => {
+/**
+ * The codes CAD programs write in dimension text for their symbols, as the
+ * model writes them too: "<MOD-DIAM>12" is ⌀12.
+ */
+const CAD_SYMBOLS: Record<string, string> = {
+    "MOD-DIAM": "⌀",
+    "MOD-DEG": "°",
+    "MOD-PM": "±",
+    "MOD-SQUARE": "□",
+    "HOLE-DEPTH": "↧",
+    "HOLE-SPOT": "⌴",
+    "HOLE-CSINK": "⌵",
+};
+
+const cadSymbols = (text: string) => text.replace(/<([A-Z]+-[A-Z]+)>/g, (code, name: string) => CAD_SYMBOLS[name] ?? code);
+
+/** Text of a `<text>` element: its own and its tspans', whitespace collapsed, CAD codes as their symbols. */
+export const textContent = (node: SvgNode): string => cadSymbols(rawText(node));
+
+const rawText = (node: SvgNode): string => {
     const own = node.attrs["data-ocr"];
     if (own) return own.trim();
     const parts: string[] = [];

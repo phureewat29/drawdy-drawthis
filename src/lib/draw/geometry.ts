@@ -108,13 +108,35 @@ export const clipPolyline = (points: readonly Point[], rect: Rect): Point[][] =>
     return runs;
 };
 
-const perpendicularDistance = (p: Point, a: Point, b: Point): number => {
+/** How far `p` is from the segment `a`–`b`. */
+export const segmentDistance = (p: Point, a: Point, b: Point): number => {
     const dx = b[0] - a[0];
     const dy = b[1] - a[1];
     const len2 = dx * dx + dy * dy;
     if (len2 === 0) return Math.hypot(p[0] - a[0], p[1] - a[1]);
     const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2));
     return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
+};
+
+/** Whether `p` lies inside the closed `ring` (even–odd). */
+export const insidePolygon = (p: Point, ring: readonly Point[]): boolean => {
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const [a, b] = [ring[i], ring[j]];
+        if (a[1] > p[1] !== b[1] > p[1] && p[0] < ((b[0] - a[0]) * (p[1] - a[1])) / (b[1] - a[1]) + a[0]) inside = !inside;
+    }
+    return inside;
+};
+
+/** Points along a polyline no more than `step` apart, its own points included. */
+export const sampleAlong = (points: readonly Point[], step: number): Point[] => {
+    const out: Point[] = points.length > 0 ? [points[0]] : [];
+    for (let i = 1; i < points.length; i++) {
+        const [a, b] = [points[i - 1], points[i]];
+        const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step));
+        for (let k = 1; k <= n; k++) out.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]);
+    }
+    return out;
 };
 
 /** Extra points along a segment sit this many times further out each step (see `forSpline`). */
@@ -177,7 +199,7 @@ export const simplify = (points: readonly Point[], tolerance: number): Point[] =
         let worst = -1;
         let worstDistance = tolerance;
         for (let i = first + 1; i < last; i++) {
-            const d = perpendicularDistance(points[i], points[first], points[last]);
+            const d = segmentDistance(points[i], points[first], points[last]);
             if (d > worstDistance) {
                 worst = i;
                 worstDistance = d;

@@ -152,6 +152,14 @@ describe("streaming document", () => {
         expect(text(`<tspan x="0" dy="0">first line</tspan><tspan x="0" dy="1.2em">second</tspan>`)).toBe("first line second");
     });
 
+    it("writes a CAD drawing's symbol codes as the symbols", () => {
+        const text = (inner: string) => textContent(createSvgStream().feed(`<svg><text x="0" y="20">${inner}</text></svg>`)[0]);
+        expect(text(`4-&lt;MOD-DIAM&gt;14`)).toBe("4-⌀14");
+        expect(text(`&lt;MOD-DIAM&gt; 4.20 &lt;HOLE-DEPTH&gt; 12`)).toBe("⌀ 4.20 ↧ 12");
+        // Other words in angle brackets stay as written.
+        expect(text(`&lt;NOTE-A&gt; see sheet 2`)).toBe("<NOTE-A> see sheet 2");
+    });
+
     it("places shapes on the board with their group's transform and gradient", () => {
         const stream = createSvgStream();
         const nodes = stream.feed(SVG);

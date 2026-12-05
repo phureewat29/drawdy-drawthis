@@ -34,8 +34,11 @@ import {
     type Point,
 } from "./transform.ts";
 
-/** A colour as hex, and how opaque it ends up (colour alpha × opacities). */
-export type Paint = { color: string; alpha: number };
+/**
+ * A colour as hex, and how opaque it ends up (colour alpha × opacities).
+ * `shaded` marks a gradient: the lit paper, board or desk of a photo.
+ */
+export type Paint = { color: string; alpha: number; shaded?: true };
 
 export type Dash = "solid" | "dashed" | "dotted";
 
@@ -57,6 +60,10 @@ export type TextPrimitive = {
     paint: Paint;
     anchor: "start" | "middle" | "end";
     bold: boolean;
+    /** The length the picture fits its text to (`textLength`), on the board, if it sets one. */
+    textLength?: number;
+    /** Extra room after each character (`letter-spacing`), on the board. */
+    letterSpacing: number;
     /** Which way the baseline runs, in radians clockwise from level (the board's y points down). */
     angle: number;
 };
@@ -151,6 +158,7 @@ const patternInk = (node: SvgNode): { color: Rgba; solid: boolean } | null => {
 const resolvePaint = (ref: PaintRef, style: ComputedStyle, opacity: number, byId: SceneContext["byId"]): Paint | null => {
     let color: Rgba | null = null;
     let weaken = 1;
+    let shaded = false;
     switch (ref.kind) {
         case "none":
             return null;
@@ -164,6 +172,7 @@ const resolvePaint = (ref: PaintRef, style: ComputedStyle, opacity: number, byId
             const server = byId(ref.id);
             if (server?.name === "linearGradient" || server?.name === "radialGradient") {
                 color = gradientAverage(server, byId);
+                shaded = true;
             } else if (server?.name === "pattern") {
                 // Most patterns are texture (paper grain, ruled lines, a grid): a light tint
                 // of their ink. One over a backdrop of its own is that backdrop's colour.
@@ -177,7 +186,17 @@ const resolvePaint = (ref: PaintRef, style: ComputedStyle, opacity: number, byId
     }
     if (!color) return null;
     const alpha = color.a * opacity * style.opacity * weaken;
-    return alpha > 0 ? { color: toHex(color), alpha } : null;
+    if (!(alpha > 0)) return null;
+    return shaded ? { color: toHex(color), alpha, shaded: true } : { color: toHex(color), alpha };
+};
+
+/** A number attribute set on the node or the nearest ancestor that sets it; 0 if none does. */
+const inheritedNumber = (node: SvgNode, name: string): number => {
+    for (let n: SvgNode | null = node; n; n = n.parent) {
+        const value = parseFloat(n.attrs[name] ?? "");
+        if (Number.isFinite(value)) return value;
+    }
+    return 0;
 };
 
 const dashOf = (dash: number[] | null, width: number): Dash => {
@@ -291,17 +310,21 @@ export const createSceneReader = (ctx: SceneContext) => {
         const paint = resolvePaint(style.fill, style, style.fillOpacity, ctx.byId);
         if (!paint) return [];
         const [bx, by] = apply(m, [x, y + dy]);
+        const scale = meanScale(m);
+        const textLength = parseFloat(node.attrs.textLength ?? firstSpan?.attrs.textLength ?? "");
         return [
             {
                 kind: "text",
                 x: bx,
                 y: by,
                 text,
-                fontSize: style.fontSize * meanScale(m),
+                fontSize: style.fontSize * scale,
                 paint,
                 anchor: style.textAnchor,
                 bold: style.fontWeight >= 600,
                 angle: Math.atan2(m[1], m[0]),
+                ...(textLength > 0 ? { textLength: textLength * scale } : {}),
+                letterSpacing: inheritedNumber(node, "letter-spacing") * scale,
             },
         ];
     };

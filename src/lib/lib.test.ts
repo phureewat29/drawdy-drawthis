@@ -46,8 +46,10 @@ describe("elements", () => {
         expect(el.fontFamily).toBe("handwriting");
     });
 
-    it("measures wide characters a full em", () => {
-        expect(textWidth("ab", 10)).toBeCloseTo(12.4);
+    it("measures text in the board's handwriting, wide characters a full em", () => {
+        // "a" and "b" are 0.614 and 0.672 em wide in the handwriting font; "l" far narrower than "m".
+        expect(textWidth("ab", 10)).toBeCloseTo(12.86);
+        expect(textWidth("l", 10)).toBeLessThan(textWidth("m", 10) / 3);
         expect(textWidth("图表", 10)).toBe(20);
     });
 });

@@ -86,7 +86,7 @@ export const panelBody = (appIcon: string) => `
   </section>
 
   <section id="work" hidden>
-    <button id="draw" class="action primary" type="button">${ICONS.draw}<span id="draw-label">Draw it</span></button>
+    <button id="draw" class="action primary" type="button">${ICONS.draw}<span id="draw-label">Draw This!</span></button>
     <button id="stop" class="action" type="button" hidden>${ICONS.stop}<span>Stop</span></button>
     <div id="status" class="status" role="status" hidden>
       <div class="status-line">

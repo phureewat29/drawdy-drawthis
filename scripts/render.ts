@@ -3,12 +3,15 @@
  * the sketcher in random chunks, then renders the original and the drawing
  * side by side as one PNG, and prints stroke counts.
  *
- * Usage: node scripts/render.ts <out-dir> <file.svg>... [--theme dark|light] [--aspect 1.5]
+ * Usage: node scripts/render.ts <out-dir> <file.svg>... [--theme dark|light] [--aspect 1.5] [--font Handwriting.ttf]
  *
  * `--aspect` is the source picture's width over its height (default 1). The
  * model often draws a wide or tall picture on a square canvas; with the
  * aspect given, the frame takes the picture's shape and the bars are cut,
  * as on the board.
+ *
+ * `--font` takes Drawdy's handwriting font file, so labels show at the
+ * widths they take on the board; without it they use Comic Sans.
  */
 
 import { Resvg } from "@resvg/resvg-js";
@@ -25,9 +28,10 @@ const flag = (name: string, fallback: string) => {
 };
 const theme = flag("theme", "dark");
 const aspect = Number(flag("aspect", "1")) || 1;
+const font = flag("font", "");
 const [outDir, ...files] = args;
 if (!outDir || files.length === 0) {
-    console.error("usage: node scripts/render.ts <out-dir> <file.svg>... [--theme dark|light] [--aspect 1.5]");
+    console.error("usage: node scripts/render.ts <out-dir> <file.svg>... [--theme dark|light] [--aspect 1.5] [--font Handwriting.ttf]");
     process.exit(1);
 }
 mkdirSync(outDir, { recursive: true });
@@ -48,7 +52,7 @@ const labelSvg = (l: Label) => {
     const color = l.color === ADAPTIVE_INK ? INK : l.color;
     const anchor = l.align === "center" ? "middle" : l.align === "right" ? "end" : "start";
     const x = l.align === "center" ? l.x + l.width / 2 : l.align === "right" ? l.x + l.width : l.x;
-    return `<text x="${x.toFixed(1)}" y="${(l.y + l.fontSize * 0.9).toFixed(1)}" font-size="${l.fontSize.toFixed(1)}" font-family="Comic Sans MS, sans-serif" fill="${color}" fill-opacity="${l.opacity}" text-anchor="${anchor}">${escape(l.text)}</text>`;
+    return `<text x="${x.toFixed(1)}" y="${(l.y + l.fontSize * 0.9).toFixed(1)}" font-size="${l.fontSize.toFixed(1)}" font-family="Handwriting, Comic Sans MS, sans-serif" fill="${color}" fill-opacity="${l.opacity}" text-anchor="${anchor}">${escape(l.text)}</text>`;
 };
 
 /** Feeds text in random 1..40 character chunks, like streamed tokens. */
@@ -86,7 +90,7 @@ for (const file of files) {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${2 * 620 - 20}" height="600"><rect x="620" width="600" height="600" fill="${BOARD}"/>${panels.join("")}</svg>`;
     const name = basename(file, ".svg");
     writeFileSync(join(outDir, `${name}.preview.svg`), svg);
-    const png = new Resvg(svg, { fitTo: { mode: "width", value: 2440 }, font: { loadSystemFonts: true } }).render().asPng();
+    const png = new Resvg(svg, { fitTo: { mode: "width", value: 2440 }, font: { loadSystemFonts: true, fontFiles: font ? [font] : [] } }).render().asPng();
     writeFileSync(join(outDir, `${name}.png`), png);
     console.log(`${name}\n  ${counts.join("\n  ")}`);
 }

@@ -81,7 +81,7 @@ export const createPanel = ({ post, document, downloadBytes }: PanelDeps): Panel
         const none = s.selection.kind === "none";
         $("draw").hidden = active;
         $<HTMLButtonElement>("draw").disabled = none;
-        $("draw-label").textContent = none ? "Select a picture to draw" : "Draw it";
+        $("draw-label").textContent = none ? "Select any picture!" : "Draw This!";
         $("stop").hidden = !active;
     };
 

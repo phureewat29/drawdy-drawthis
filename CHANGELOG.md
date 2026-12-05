@@ -2,16 +2,24 @@
 
 ## 0.1.0
 
-- First version. Select a picture and watch it get redrawn beside it with
-  freehand strokes, live, as its picture model writes: **Sketch** (outlines),
-  **Hatch** (outlines and hatching) or **Paint** (dense colour strokes).
-- Text in the picture becomes handwriting text.
-- Pens suit the board's theme. In drawings, black and grey become Drawdy's
-  own ink, so they show on light and dark boards alike; photos keep their
-  colours, lightened or darkened just enough to show.
-- Even pen widths. Pens grow gently with the picture's size, big shapes get
-  bolder outlines than small details, and hatching is finer than outlines.
-- A simple panel: a style, **Draw it**, then **Stop** or **Remove**.
-  Right-click a picture for **Extension → Draw This!**.
+- First version. Select a photo of a whiteboard, a page of notes, a CAD
+  drawing or a floor plan, and watch it get redrawn beside it with
+  freehand strokes, live, as its picture model writes.
+- Nothing to set: each part of the picture is drawn the way it needs. Lines
+  keep their weight, narrow filled shapes such as writing and walls are
+  filled in, strong areas are hatched and pale ones outlined. The paper or
+  board, its frame, the desk and a notebook's ruled lines are left out, and
+  so are marks too faint to see.
+- Text becomes handwriting text, sized so words don't overlap, with raised
+  and lowered numbers written as x² or H₂O and CAD symbols such as ⌀.
+- Pens suit the board's theme. Black, grey and white chalk become Drawdy's
+  own ink, so they show on light and dark boards alike; other colours are
+  lightened or darkened just enough to show.
+- Even pen widths. Pens grow gently with the picture's size, and a stroke
+  keeps its width from end to end.
+- When the model goes round in circles, it is set back to just before the
+  repeat to carry on, up to two times.
+- A simple panel: **Draw This!**, then **Stop** or **Remove**. Right-click a
+  picture for **Extension → Draw This!**.
 - Runs in your browser after a one-time download of about 2.5 GB, which
   resumes if interrupted and can be removed from the panel.

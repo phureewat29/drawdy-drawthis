@@ -1,15 +1,28 @@
 /**
  * Plans the freehand strokes for each drawing primitive, judging every shape
  * against the surface the picture is drawn on (its paper, whiteboard or
- * blackboard): the surface itself is left out, thin and small marks that
- * stand out from it are drawn solid (writing, walls, arrowheads, dots),
- * pale tints get an outline, and only larger, strongly coloured areas are
- * hatched.
+ * blackboard): the surface itself is left out, and so is a photo's setting
+ * (the sheet's edge, the board's frame, the desk) and the page's ruling.
+ * Thin and small marks that stand out are drawn solid (writing, walls,
+ * arrowheads, dots), pale tints get an outline, and only larger, strongly
+ * coloured areas are hatched.
  */
 
 import type { Dash, Paint, Primitive, ShapePrimitive } from "../svg/scene.ts";
-import { difference, isPaperOn, over, penFor, type BoardTheme } from "./color.ts";
-import { boundsOf, clipPolygon, clipPolyline, forSpline, signedArea, simplify, type Point, type Rect } from "./geometry.ts";
+import { chroma, difference, isPaperOn, over, penFor, type BoardTheme } from "./color.ts";
+import {
+    boundsOf,
+    clipPolygon,
+    clipPolyline,
+    forSpline,
+    insidePolygon,
+    sampleAlong,
+    segmentDistance,
+    signedArea,
+    simplify,
+    type Point,
+    type Rect,
+} from "./geometry.ts";
 import { hatch } from "./hatch.ts";
 
 export { ADAPTIVE_INK, WHITE_PAPER, type BoardTheme } from "./color.ts";
@@ -28,6 +41,17 @@ export type Label = {
     align: "left" | "center" | "right";
 };
 
+/**
+ * The lit paper or board in a photo, as `sheetOf` found it: a surface
+ * painted with a gradient that leaves part of the drawing around it.
+ */
+export type Sheet = {
+    rings: Point[][];
+    bounds: Rect;
+    /** Its edge inside the picture: the runs of its outline that aren't the picture's border. */
+    edges: Point[][];
+};
+
 export type PlanOptions = {
     /** The board's theme when the drawing starts: pens are picked to read on it. */
     theme: BoardTheme;
@@ -35,6 +59,14 @@ export type PlanOptions = {
     frame: Rect;
     /** The colour of what the picture is drawn on, as `surfaceOf` found it. */
     surface: string;
+    /** The sheets laid down so far: what isn't on one is the photo's setting. */
+    sheets?: readonly Sheet[];
+    /**
+     * The scale text of this size is written at, given the scale this text
+     * wants (see FIT): the sketcher keeps one per size, so lines of one
+     * list come out the same size. Without it, each text takes its own.
+     */
+    textScale?: (fontSize: number, wanted: number) => number;
 };
 
 export type Plan = { strokes: Stroke[]; labels: Label[] };
@@ -45,10 +77,27 @@ const MIN_ALPHA = 0.06;
  * What the picture is drawn on, not something drawn: any fill covering
  * `any` of the drawing, or a plain light one (paper, a page, a whiteboard)
  * covering `paper` of it, such as a sheet photographed on a desk. Its fill
- * is left out, and later shapes are judged against it. Its edge is drawn
- * unless it covers `edgeless` of the drawing, where its edge is the frame.
+ * is left out, and later shapes are judged against it. Four-sided paper or
+ * a board loses its edge too; any other keeps the part of its edge that
+ * isn't the picture's border, unless it covers `whole` of the drawing.
  */
-const SURFACE = { any: 0.4, paper: 0.12, edgeless: 0.9 } as const;
+const SURFACE = { any: 0.4, paper: 0.12, whole: 0.9 } as const;
+/**
+ * A sheet in a photo, as told from shaded ground, sky or a panel in a
+ * picture: a plain colour (chroma up to `chroma`), four-sided, and lying
+ * in the photo with room around it (touching at most `edges` of its sides,
+ * within `touch` of the drawing's size). One that runs off two sides must
+ * be paper covering `any` of the drawing: a page shot close. Its setting reaches `edge` of its longer side
+ * either side of its edge: the board's frame and tray, the sheet's shadow
+ * and the light along it.
+ */
+const SHEET = { chroma: 0.06, corners: 6, sides: 0.03, edges: 2, touch: 0.01, edge: 0.04 } as const;
+/**
+ * Ruled lines, margins and grid lines: pale and straight (bending less than
+ * `bend` of their length), across at least `span` of the sheet or drawing,
+ * and for a filled line no thicker than `thickness` reference pixels.
+ */
+const RULING = { span: 0.7, bend: 0.02, thickness: 3 } as const;
 /** Colour differences from the surface (see `difference`): below `unseen` paint doesn't show, below `tint` a fill is a pale wash. */
 const CONTRAST = { unseen: 0.04, tint: 0.2 } as const;
 /**
@@ -176,6 +225,115 @@ export const surfaceOf = (primitive: Primitive, frame: Rect, under: string): str
     return isSurface(primitive.fill, fillArea(primitive, frame).share, under) ? primitive.fill.color : null;
 };
 
+/** Whether a ring is a four-sided shape, give or take a cut or rounded corner: few corners left once simplified, all turning one way. */
+const isFourSided = (ring: readonly Point[], bounds: Rect): boolean => {
+    const corners = simplify([...ring, ring[0]], SHEET.sides * Math.max(bounds.width, bounds.height)).slice(0, -1);
+    if (corners.length < 4 || corners.length > SHEET.corners) return false;
+    const turns = corners.map((b, i) => {
+        const [a, c] = [corners[(i + corners.length - 1) % corners.length], corners[(i + 1) % corners.length]];
+        return Math.sign((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]));
+    });
+    return turns.every((t) => t >= 0) || turns.every((t) => t <= 0);
+};
+
+/** How many of the drawing's sides a shape reaches. */
+const sidesTouched = (bounds: Rect, frame: Rect): number => {
+    const near = SHEET.touch * Math.max(frame.width, frame.height);
+    return [
+        bounds.x - frame.x,
+        bounds.y - frame.y,
+        frame.x + frame.width - (bounds.x + bounds.width),
+        frame.y + frame.height - (bounds.y + bounds.height),
+    ].filter((gap) => gap <= near).length;
+};
+
+/** The sheet a primitive lays down on `under`, if it is one (see SURFACE, SHEET and Sheet). */
+export const sheetOf = (primitive: Primitive, frame: Rect, under: string): Sheet | null => {
+    const fill = primitive.kind === "shape" ? primitive.fill : null;
+    if (primitive.kind !== "shape" || !fill?.shaded || fill.alpha < OPAQUE || chroma(fill.color) > SHEET.chroma) return null;
+    const { rings, share } = fillArea(primitive, frame);
+    const bounds = boundsOf(rings.flat());
+    if (!bounds || rings.length !== 1 || share >= SURFACE.whole || !isSurface(fill, share, under)) return null;
+    const touched = sidesTouched(bounds, frame);
+    const close = touched === SHEET.edges && isPaperOn(fill.color, under) && share >= SURFACE.any;
+    if (!isFourSided(rings[0], bounds) || touched > SHEET.edges || (touched === SHEET.edges && !close)) return null;
+    return { rings, bounds, edges: offBorder(rings[0], frame, SHEET.touch * Math.max(frame.width, frame.height)) };
+};
+
+/** A closed ring's runs that don't lie along the border of `frame` (within `near`). */
+const offBorder = (ring: readonly Point[], frame: Rect, near: number): Point[][] => {
+    const right = frame.x + frame.width;
+    const bottom = frame.y + frame.height;
+    const onBorder = (a: Point, b: Point) =>
+        (Math.abs(a[0] - frame.x) <= near && Math.abs(b[0] - frame.x) <= near) ||
+        (Math.abs(a[0] - right) <= near && Math.abs(b[0] - right) <= near) ||
+        (Math.abs(a[1] - frame.y) <= near && Math.abs(b[1] - frame.y) <= near) ||
+        (Math.abs(a[1] - bottom) <= near && Math.abs(b[1] - bottom) <= near);
+    // Start where the border runs out, so a run doesn't wrap round the ring's start.
+    const n = ring.length;
+    const start = ring.findIndex((p, i) => onBorder(ring[(i + n - 1) % n], p));
+    const runs: Point[][] = [];
+    let run: Point[] = [];
+    for (let k = 0; k < n; k++) {
+        const i = (Math.max(0, start) + k) % n;
+        const [a, b] = [ring[i], ring[(i + 1) % n]];
+        if (onBorder(a, b)) {
+            if (run.length >= 2) runs.push(run);
+            run = [];
+        } else {
+            if (run.length === 0) run.push(a);
+            run.push(b);
+        }
+    }
+    if (run.length >= 2) runs.push(run);
+    return runs;
+};
+
+const edgeBand = (sheet: Sheet) => SHEET.edge * Math.max(sheet.bounds.width, sheet.bounds.height);
+
+const onSheet = (p: Point, sheet: Sheet) => sheet.rings.some((ring) => insidePolygon(p, ring));
+
+const edgeDistance = (p: Point, sheet: Sheet) =>
+    Math.min(Infinity, ...sheet.edges.flatMap((run) => run.slice(1).map((b, i) => segmentDistance(p, run[i], b))));
+
+/**
+ * Whether a shape is the photo's setting rather than its notes: once there
+ * is a sheet, a shape that reaches no sheet's inside, past its edge band,
+ * is the sheet's edge, the board's frame and tray, or the desk around it.
+ */
+const isSetting = (shape: ShapePrimitive, sheets: readonly Sheet[]): boolean => {
+    if (sheets.length === 0) return false;
+    const step = Math.min(...sheets.map(edgeBand));
+    const inside = (p: Point) => sheets.some((sheet) => onSheet(p, sheet) && edgeDistance(p, sheet) > edgeBand(sheet));
+    return !shape.outline.some((line) => sampleAlong(line.closed ? [...line.points, line.points[0]] : line.points, step).some(inside));
+};
+
+/** The part of the picture a line lies on: the sheet around its middle (edge band included), else the whole drawing. */
+const areaUnder = (p: Point, options: PlanOptions): Rect => {
+    const near = (sheet: Sheet) => {
+        const [b, band] = [sheet.bounds, edgeBand(sheet)];
+        return p[0] >= b.x - band && p[0] <= b.x + b.width + band && p[1] >= b.y - band && p[1] <= b.y + b.height + band;
+    };
+    return options.sheets?.find(near)?.bounds ?? options.frame;
+};
+
+/** Whether a line from `a` to `b` runs across at least `RULING.span` of what it lies on. */
+const spansArea = (a: Point, b: Point, options: PlanOptions): boolean => {
+    const area = areaUnder([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], options);
+    const [dx, dy] = [Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1])];
+    return dx >= dy ? dx >= RULING.span * area.width : dy >= RULING.span * area.height;
+};
+
+const isPale = (paint: Paint, surface: string) => difference(over(paint.color, paint.alpha, surface), surface) < CONTRAST.tint;
+
+/** Whether an open line is the page's ruling (see RULING). */
+const isRuledLine = (points: readonly Point[], paint: Paint, options: PlanOptions): boolean => {
+    if (points.length < 2 || !isPale(paint, options.surface)) return false;
+    const [a, b] = [points[0], points[points.length - 1]];
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    return length > 0 && points.every((p) => segmentDistance(p, a, b) <= RULING.bend * length) && spansArea(a, b, options);
+};
+
 /** Corners of a spline stroke round off to about this share of its width. */
 const CORNER = 0.5;
 
@@ -192,6 +350,7 @@ const strokeFrom = (points: Point[], paint: Paint, width: number, dash: Dash, op
 
 const planShape = (shape: ShapePrimitive, index: number, options: PlanOptions): Stroke[] => {
     const { frame, surface } = options;
+    if (isSetting(shape, options.sheets ?? [])) return [];
     const u = penUnit(frame);
     const picture = pictureUnit(frame);
     const strokes: Stroke[] = [];
@@ -208,22 +367,33 @@ const planShape = (shape: ShapePrimitive, index: number, options: PlanOptions): 
     const contrast = fill ? difference(over(fill.color, fill.alpha, surface), surface) : 0;
 
     if (fill && bounds && contrast >= CONTRAST.unseen && Math.max(bounds.width, bounds.height) >= 0.5 * u) {
-        const outline = (width: number) => {
+        const outline = (width: number, runs: (ring: Point[]) => Point[][] = (ring) => [[...ring, ring[0]]]) => {
             // A stroke of the shape's own draws its edge instead.
             if (stroke) return;
-            for (const ring of rings) {
-                const points = simplify([...ring, ring[0]], PEN.simplify * u);
+            for (const run of rings.flatMap(runs)) {
+                const points = simplify(run, PEN.simplify * u);
                 if (points.length >= 2) strokes.push(strokeFrom(points, fill, width, "solid", options));
             }
         };
         const area = polylineArea(rings);
         const thickness = (2 * area) / Math.max(perimeter(rings), 1e-9);
         if (isSurface(fill, share, surface)) {
-            // Paper or a board: only its edge, where that isn't the frame.
-            if (share < SURFACE.edgeless) outline(outlineWidth(bounds, frame));
+            // Paper, a board, a photo's sheet or what holds it (a lit, plain,
+            // four-sided frame or desk): left out, edge and all. Another big
+            // area of colour (water, a field) keeps its edge, but not where
+            // that is the picture's own border.
+            const fourSided = rings.every((ring) => isFourSided(ring, boundsOf(ring)!));
+            const lit = fill.shaded === true && chroma(fill.color) <= SHEET.chroma;
+            if ((fourSided && (lit || isPaperOn(fill.color, surface))) || sheetOf(shape, frame, surface)) return [];
+            if (share < SURFACE.whole) outline(outlineWidth(bounds, frame), (ring) => offBorder(ring, frame, 0.5 * u));
         } else if (contrast < CONTRAST.tint) {
-            // A pale wash: a room's floor, a box behind a label. Its edge is enough.
-            outline(outlineWidth(bounds, frame));
+            // A pale wash: a room's floor, a box behind a label. Its edge is enough,
+            // unless it is a ruled line drawn as a thin band.
+            const long = bounds.width >= bounds.height;
+            const [a, b]: Point[] = long
+                ? [[bounds.x, bounds.y + bounds.height / 2], [bounds.x + bounds.width, bounds.y + bounds.height / 2]]
+                : [[bounds.x + bounds.width / 2, bounds.y], [bounds.x + bounds.width / 2, bounds.y + bounds.height]];
+            if (!(thickness / picture <= RULING.thickness && spansArea(a, b, options))) outline(outlineWidth(bounds, frame));
         } else if (thickness / picture <= SOLID.thickness || area / (picture * picture) <= SOLID.area) {
             // Writing, a wall, an arrowhead: filled in, with strokes along its length.
             const width = Math.min(thickness, PEN.solidWidth * u);
@@ -260,6 +430,7 @@ const planShape = (shape: ShapePrimitive, index: number, options: PlanOptions): 
     if (stroke) {
         const width = lineWidth(stroke.width, frame);
         for (const line of shape.outline) {
+            if (!line.closed && isRuledLine(line.points, stroke.paint, options)) continue;
             const pts = line.closed && line.points.length > 2 ? [...line.points, line.points[0]] : line.points;
             for (const run of clipPolyline(pts, frame)) {
                 const points = simplify(run, PEN.simplify * u);
@@ -270,56 +441,191 @@ const planShape = (shape: ShapePrimitive, index: number, options: PlanOptions): 
     return strokes;
 };
 
+/** Wide characters (CJK, fullwidth) take a full em in any font. */
+const isWide = (code: number) =>
+    (code >= 0x1100 && code <= 0x115f) ||
+    (code >= 0x2e80 && code <= 0xa4cf) ||
+    (code >= 0xac00 && code <= 0xd7a3) ||
+    (code >= 0xf900 && code <= 0xfaff) ||
+    (code >= 0xfe30 && code <= 0xfe4f) ||
+    (code >= 0xff00 && code <= 0xff60) ||
+    (code >= 0xffe0 && code <= 0xffe6) ||
+    code >= 0x20000;
+
 /**
- * About how wide `text` is in Drawdy's handwriting font: wide (CJK,
- * fullwidth) characters take a full em, the rest a little over half.
+ * Advance widths of Drawdy's handwriting font, in thousandths of an em, for
+ * the printable ASCII characters from the space (32) to the tilde (126).
  */
+const HANDWRITING_ASCII = [
+    457, 327, 416, 678, 655, 866, 713, 285, 426, 402, 491, 704, 332, 444, 333, 419, 637, 491, 623, 630,
+    657, 630, 642, 655, 627, 659, 367, 369, 585, 692, 625, 620, 1012, 748, 721, 776, 772, 730, 709, 825,
+    758, 426, 630, 731, 669, 883, 764, 843, 725, 844, 765, 740, 725, 770, 731, 1019, 735, 753, 713, 423,
+    437, 379, 613, 687, 339, 614, 672, 582, 612, 638, 432, 611, 592, 271, 269, 563, 271, 909, 604, 606,
+    630, 611, 549, 582, 415, 601, 601, 783, 582, 620, 615, 440, 271, 477, 734,
+];
+/** Other narrow characters in the handwriting font, or the font it falls back to, in ems. */
+const HANDWRITING_OTHER = 0.62;
+/**
+ * About how wide a picture's own text runs, in ems per narrow character: a
+ * little above most fonts (Arial, Georgia, Comic Sans: 0.5 to 0.53), so
+ * text is fitted only when the board's font is clearly wider.
+ */
+const PICTURE_EM = 0.55;
+
+/** How wide `text` is in Drawdy's handwriting font. */
 export const textWidth = (text: string, fontSize: number): number =>
     [...text].reduce((sum, ch) => {
         const code = ch.codePointAt(0)!;
-        const wide =
-            (code >= 0x1100 && code <= 0x115f) ||
-            (code >= 0x2e80 && code <= 0xa4cf) ||
-            (code >= 0xac00 && code <= 0xd7a3) ||
-            (code >= 0xf900 && code <= 0xfaff) ||
-            (code >= 0xfe30 && code <= 0xfe4f) ||
-            (code >= 0xff00 && code <= 0xff60) ||
-            (code >= 0xffe0 && code <= 0xffe6) ||
-            code >= 0x20000;
-        return sum + (wide ? 1 : 0.62) * fontSize;
+        const ascii = code >= 32 && code <= 126 ? HANDWRITING_ASCII[code - 32] / 1000 : null;
+        return sum + (ascii ?? (isWide(code) ? 1 : HANDWRITING_OTHER)) * fontSize;
     }, 0);
+
+/** How much room the picture gives its text along the baseline: its `textLength`, or about what its font takes. */
+const pictureWidth = (p: Extract<Primitive, { kind: "text" }>): number =>
+    p.textLength ?? [...p.text].reduce((sum, ch) => sum + (isWide(ch.codePointAt(0)!) ? 1 : PICTURE_EM) * p.fontSize + p.letterSpacing, 0);
+
+/**
+ * Text is written smaller to fit the room the picture gives it, as the
+ * board's handwriting runs wider than most fonts, so it runs into nothing
+ * the picture's text didn't; but no smaller than `min` of its size.
+ */
+const FIT = { min: 0.7 } as const;
 
 const penOf = (paint: Paint, options: PlanOptions) => {
     const pen = penFor(paint.color, options.theme, options.surface);
     return { color: pen.color, opacity: Math.min(1, paint.alpha) * pen.alpha };
 };
 
-/** Text sits at its baseline in SVG; on the board, at its box's top-left. */
+/**
+ * Text turned less than this, in radians (about 17°), keeps the edge it is
+ * anchored by, as notes written a little askew do; more turned text is
+ * centred where it was.
+ */
+const LEVEL = 0.3;
+
+/**
+ * Text sits at its baseline in SVG; on the board, at its box's top-left.
+ * Each label takes the room its words take in the picture, so neighbours
+ * that don't touch there don't touch on the board.
+ */
 const planText = (p: Extract<Primitive, { kind: "text" }>, options: PlanOptions): Label[] => {
     const { frame } = options;
     if (p.paint.alpha < MIN_ALPHA || p.fontSize < 2) return [];
-    const width = Math.max(p.fontSize, textWidth(p.text, p.fontSize));
+    const room = pictureWidth(p);
+    const wanted = clamp(room / textWidth(p.text, p.fontSize), FIT.min, 1);
+    const fontSize = p.fontSize * (options.textScale?.(p.fontSize, wanted) ?? wanted);
+    const width = Math.max(fontSize, textWidth(p.text, fontSize));
     // Board text can't turn, so turned text becomes level text centred where it was.
-    const along = p.anchor === "middle" ? 0 : p.anchor === "end" ? -width / 2 : width / 2;
+    const along = p.anchor === "middle" ? 0 : p.anchor === "end" ? -room / 2 : room / 2;
     const [dx, dy] = [Math.cos(p.angle), Math.sin(p.angle)];
     const middle = [p.x + dx * along + dy * p.fontSize * 0.35, p.y + dy * along - dx * p.fontSize * 0.35];
-    const left = middle[0] - width / 2;
-    const top = middle[1] - p.fontSize * 0.55;
+    // Level text keeps the edge it is anchored by, so a list's lines still line up.
+    const level = Math.abs(p.angle) <= LEVEL;
+    const left =
+        level && p.anchor === "start" ? middle[0] - room / 2 : level && p.anchor === "end" ? middle[0] + room / 2 - width : middle[0] - width / 2;
+    const top = middle[1] - fontSize * 0.55;
     // Text outside the drawing is dropped rather than drawn over its neighbours.
     const cx = left + width / 2;
-    const cy = top + p.fontSize / 2;
+    const cy = top + fontSize / 2;
     if (cx < frame.x || cx > frame.x + frame.width || cy < frame.y || cy > frame.y + frame.height) return [];
+    // So is writing off the photo's sheets: a label on the board's frame, a sign on the wall.
+    const sheets = options.sheets ?? [];
+    if (sheets.length > 0 && !sheets.some((sheet) => onSheet([cx, cy], sheet))) return [];
     return [
         {
             x: left,
             y: top,
             width,
             text: p.text,
-            fontSize: p.fontSize,
+            fontSize,
             ...penOf(p.paint, options),
-            align: Math.abs(p.angle) > 0.05 || p.anchor === "middle" ? "center" : p.anchor === "end" ? "right" : "left",
+            align: !level || p.anchor === "middle" ? "center" : p.anchor === "end" ? "right" : "left",
         },
     ];
+};
+
+/**
+ * Where a label's letters sit in its box, in ems: from `top` below the box's
+ * top, `height` tall (the handwriting font's ascent and descent). Two labels
+ * keep `gap` ems of the smaller between their letters.
+ */
+const LETTERS = { top: 0.1, height: 1.05, gap: 0.08 } as const;
+/**
+ * How a label clears what is drawn before it: moved at most `across` ems
+ * sideways or `down` ems up or down (in steps of `step` past lines), else
+ * shrunk about its middle in `steps` steps to as little as `min` of its size.
+ */
+const CLEAR = { across: 0.8, down: 0.4, step: 0.1, min: 0.7, steps: 6 } as const;
+
+/** A stroke already on the board, with its bounds, for labels to keep clear of. */
+export type Ink = { points: readonly Point[]; width: number; bounds: Rect };
+
+export const inkOf = (stroke: Stroke): Ink => ({ points: stroke.points, width: stroke.width, bounds: boundsOf(stroke.points)! });
+
+const lettersOf = (l: Label) => ({ left: l.x, right: l.x + l.width, top: l.y + LETTERS.top * l.fontSize, bottom: l.y + (LETTERS.top + LETTERS.height) * l.fontSize });
+
+const touches = (a: Label, b: Label): boolean => {
+    const [p, q] = [lettersOf(a), lettersOf(b)];
+    const gap = LETTERS.gap * Math.min(a.fontSize, b.fontSize);
+    return p.left < q.right + gap && q.left < p.right + gap && p.top < q.bottom + gap && q.top < p.bottom + gap;
+};
+
+/** Whether a label's letters run into a stroke. */
+const crosses = (l: Label, ink: Ink): boolean => {
+    const box = lettersOf(l);
+    const pad = ink.width / 2 + LETTERS.gap * l.fontSize;
+    const b = ink.bounds;
+    if (b.x > box.right + pad || b.x + b.width < box.left - pad || b.y > box.bottom + pad || b.y + b.height < box.top - pad) return false;
+    const rect = { x: box.left - pad, y: box.top - pad, width: box.right - box.left + 2 * pad, height: box.bottom - box.top + 2 * pad };
+    return ink.points.length === 1 ? clipPolyline([ink.points[0], ink.points[0]], rect).length > 0 : clipPolyline(ink.points, rect).length > 0;
+};
+
+/**
+ * `label`, moved or shrunk as little as clears the labels and strokes
+ * already placed, for words the picture packs closer than the board's
+ * handwriting allows. Unchanged if it touches none, or if nothing within
+ * reach clears them (words written on a filled box, or over each other).
+ */
+export const clearOf = (label: Label, placed: readonly Label[], ink: readonly Ink[] = []): Label => {
+    const near = placed.filter((p) => touches(label, p));
+    const lines = ink.filter((s) => crosses(label, s));
+    if (near.length === 0 && lines.length === 0) return label;
+    const em = label.fontSize;
+    const around = ink.filter((s) => {
+        const b = s.bounds;
+        const reach = 2 * em;
+        return !(b.x > label.x + label.width + reach || b.x + b.width < label.x - reach || b.y > label.y + 2 * reach || b.y + b.height < label.y - reach);
+    });
+    const clear = (l: Label) => !placed.some((p) => touches(l, p)) && !around.some((s) => crosses(l, s));
+    // Past lines, small steps either way.
+    const steps = (limit: number) => Array.from({ length: Math.round(limit / CLEAR.step) }, (_, k) => (k + 1) * CLEAR.step * em).flatMap((d) => [d, -d]);
+    const nudges = lines.length > 0 ? [...steps(CLEAR.across).map((dx) => ({ dx, dy: 0 })), ...steps(CLEAR.down).map((dy) => ({ dx: 0, dy }))] : [];
+    // The least moves past each label it touches, nearest first.
+    const moves = near
+        .flatMap((p) => {
+            const [a, b] = [lettersOf(label), lettersOf(p)];
+            const gap = LETTERS.gap * Math.min(em, p.fontSize) + 0.01;
+            return [
+                { dx: b.right + gap - a.left, dy: 0 },
+                { dx: b.left - gap - a.right, dy: 0 },
+                { dx: 0, dy: b.bottom + gap - a.top },
+                { dx: 0, dy: b.top - gap - a.bottom },
+            ];
+        })
+        .concat(nudges)
+        .filter((m) => Math.abs(m.dx) <= CLEAR.across * em + 1e-9 && Math.abs(m.dy) <= CLEAR.down * em + 1e-9)
+        .sort((m, n) => Math.hypot(m.dx, m.dy) - Math.hypot(n.dx, n.dy));
+    const [cx, cy] = [label.x + label.width / 2, label.y + em * (LETTERS.top + LETTERS.height / 2)];
+    const tries = [
+        ...moves.map(({ dx, dy }) => ({ ...label, x: label.x + dx, y: label.y + dy })),
+        ...Array.from({ length: CLEAR.steps }, (_, k) => {
+            const scale = 1 - ((1 - CLEAR.min) * (k + 1)) / CLEAR.steps;
+            const [fontSize, width] = [em * scale, label.width * scale];
+            return { ...label, fontSize, width, x: cx - width / 2, y: cy - fontSize * (LETTERS.top + LETTERS.height / 2) };
+        }),
+    ];
+    // Clear of everything if it can be; else at least of the other words, which matters most.
+    return tries.find(clear) ?? (near.length > 0 ? tries.find((l) => !placed.some((p) => touches(l, p))) : undefined) ?? label;
 };
 
 /** The strokes and labels for one primitive; `index` keeps each shape's wobble stable. */

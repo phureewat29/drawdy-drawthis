@@ -23,7 +23,7 @@ does and how to use it, see the [README](../README.md).
 2. **Set it up once.** Paste a picture onto the board, open the panel and
    press **Download (2.5 GB)**. The files come from Hugging Face and jsDelivr
    and are kept in your browser for drawdy.io, so later reloads skip this
-   step. Then select the picture and press **Draw it**.
+   step. Then select the picture and press **Draw This!**.
 3. **Check the marketplace build.** `npm run check` builds the bundle the way
    the marketplace does (esbuild, CommonJS, ES2020), rejects any npm import
    but `@drawdy/driver-protocol` and bundles of 5 MB or more, boots it in a
@@ -95,13 +95,14 @@ through the same cache. An unused model is disposed after 15 minutes.
 model was trained on opaque pictures), scales it up or down to fit 2048 ×
 2048 and centres it on grey (127, 127, 127): exactly what the model's
 reference code does. Padded any other way (transformers.js pads differently),
-the model takes the bars for part of the picture. It classifies the picture
-as a drawing or a photo from the colours of a 96 × 96 thumbnail
-(`src/lib/picture.ts`), samples at temperature 0.2 for drawings and 0.6 for
-photos, with up to 16,384 new tokens, and sends the SVG text to the driver
-every 100 ms. It writes about 20 tokens a second, slowing as the SVG grows:
-a diagram takes about a minute, a detailed photo 10 to 20 (a 38 KB SVG of a
-landscape took 17), though its main shapes are down within about 5.
+the model takes the bars for part of the picture. It samples at
+temperature 0.2, low enough to keep words and lines exact. Greedy decoding
+(temperature 0) is worse: on a photo of a blackboard it drew one letter
+over and over. It writes up to 16,384 new tokens and sends the SVG text to
+the driver every 100 ms, at about 20 tokens a second, slowing as the SVG
+grows: a page of notes or a floor plan takes about a minute, a detailed
+picture 10 to 20 (a 38 KB SVG of a landscape took 17), though its main
+shapes are down within about 5.
 
 **SVG to strokes** (`src/lib/svg/`, `src/lib/draw/`):
 
@@ -119,44 +120,100 @@ landscape took 17), though its main shapes are down within about 5.
    symbols, nested `svg` and markers, and turns
    each element into outlines in board coordinates: paths with arcs and
    curves, flattened within a third of a board unit. A gradient becomes its
-   average colour; a pattern, a light tint of its ink.
-4. The planner draws each shape in the chosen style. Outlines are clipped to
-   the drawing's area and simplified (Ramer-Douglas-Peucker). Fills become
-   zig-zag hatching: parallel scanlines at about 45°, each row joined to the
-   next while they overlap, so a region takes a few long strokes rather than
-   hundreds of short ones. Paint uses thick strokes packed tight; Sketch
-   draws outlines only. A white or pale fill covering half the drawing is
-   its paper, and is skipped.
+   average colour, marked as shaded: photos light their paper and boards
+   with gradients. A pattern becomes a light tint of its ink, unless it
+   first paints a backdrop over its whole tile (brush ink, cinnabar), which
+   makes it that backdrop's colour.
+4. The planner (`plan.ts`) decides how to draw each shape by itself,
+   judging it against the surface under it: white paper at first, then the
+   latest whiteboard, sheet or backdrop the picture lays down. A fill
+   covering 40% of the drawing is a surface, and so is an opaque, light,
+   nearly grey one covering 12% that is lighter than what is under it (a
+   sheet on a desk). Four-sided paper or a board is left out edge and all,
+   and so is a four-sided, plain, shaded one (a photo's board frame or
+   desk); any other surface (water, a field) keeps its outline, less the parts on
+   the picture's border, unless it fills 90% of the drawing.
+
+   A shaded, plain (OKLab chroma up to 0.06), four-sided surface that
+   touches at most one side of the drawing is a photo's sheet: the paper
+   or board the notes are on. One that runs off two sides counts only if
+   it is light paper covering 40% (a page shot close). Once there is a
+   sheet, a shape that doesn't reach past 4% of the sheet's longer side
+   inside its edge is the photo's setting and is left out: the sheet's
+   edge, the board's frame and tray, the desk. Text whose middle is off
+   every sheet goes too. Pale straight lines (contrast under 0.2, bending
+   under 2%) running across 70% of the sheet or drawing are the page's
+   ruling and margin, and are left out.
+
+   Every other fill is judged by its contrast with the surface, the OKLab
+   distance once a see-through fill is laid over it:
+
+   - under 0.04, it is unseen and skipped; so is a stroke that faint (wood
+     grain);
+   - under 0.2, it is a pale wash, and gets its outline only;
+   - a narrow shape (twice its area over its perimeter at most 20 reference
+     pixels) or a small one, such as writing, a wall or an arrowhead, is
+     filled solid: strokes along its long axis, as wide as the shape up to
+     3.5 pens, and an edge;
+   - anything else is hatched at about 45°, more sparsely and lightly over
+     large areas, and outlined.
+
+   Outlines are clipped to the drawing's area and simplified
+   (Ramer-Douglas-Peucker). Hatching joins each scanline to the next while
+   they overlap, so a region takes a few long strokes rather than hundreds
+   of short ones.
 
    Pen widths (`plan.ts`) are set for a drawing 600 units across and grow
    with the square root of its size, so a picture four times as big gets
    pens twice as wide. Outlines of big shapes are up to a quarter bolder
    than small details, and hatching is finer than outlines. The picture's
-   own line widths are squeezed toward a normal pen: a line four times as
-   wide comes out twice as wide, within 0.8 to 6 reference pixels.
+   own line widths are drawn closer to a normal pen, thin ones more so: a
+   line half as wide comes out about 0.7 times as wide, one four times as
+   wide about three times as wide (so walls stay bolder than fittings),
+   within 0.8 to 6 reference pixels.
    Strokes go to Drawdy as splines, which it draws at exactly their width;
    otherwise it guesses pen pressure from how far apart the points are, and
    the same pen comes out 0.8 to 1.8 times as wide. A spline runs a curve
    through every point and would swing wide at sharp corners, so
    `forSpline` adds points there to hold it to the line.
 5. Colours (`src/lib/draw/color.ts`) depend on the board's theme, read from
-   the driver's styling when a drawing starts. In a drawing, every grey and
-   black becomes Drawdy's adaptive ink (`oklch(0.25 0.005 260)`), dark on a
-   light board and light on a dark one, at the opacity that gives its shade
-   on white; it keeps following the board if the theme changes later.
-   Everything else keeps its hue but moves away from the board's background
-   in OKLab lightness: on the dark board (`#18181b`) lightness below 0.6 is
-   squeezed into 0.5 to 0.6, which gives the darkest pens 3:1 contrast, the
-   WCAG minimum for graphics; on the light board lightness above 0.62 is
-   squeezed into 0.62 to 0.82. A backdrop covering half the drawing in the
-   board's own colour, or in a photo any region over 15% of it, is skipped.
+   the driver's styling when a drawing starts. Every grey and black becomes
+   Drawdy's adaptive ink (`oklch(0.25 0.005 260)`), dark on a light board
+   and light on a dark one, as strong as it stands out from the surface
+   under it, whether darker or lighter: dark marker on a whiteboard and
+   white chalk on a blackboard both become full-strength ink. It keeps
+   following the board if the theme changes later. Everything else keeps
+   its hue but moves away from the board's background in OKLab lightness:
+   on the dark board (`#18181b`) lightness below 0.6 is squeezed into 0.5
+   to 0.6, which gives the darkest pens 3:1 contrast, the WCAG minimum for
+   graphics; on the light board lightness above 0.62 is squeezed into 0.62
+   to 0.82.
 6. `<text>` becomes handwriting text elements, preferring the model's OCR
-   text (`data-ocr`) when present.
+   text (`data-ocr`) when present. Raised or lowered tspans become
+   superscript or subscript characters (x², H₂O) when every character has
+   one, and stay as written otherwise (a fit class such as H7). CAD codes
+   become their symbols (`<MOD-DIAM>` ⌀, `<HOLE-DEPTH>` ↧). Board text
+   cannot turn: text turned up to 17° keeps its anchored edge, more turned
+   text is laid level, centred where it was. The same words written twice
+   in one place (a shadow, a slip) go down once.
+
+   Drawdy's handwriting font is wider than most picture fonts, so each
+   label is fitted to the room its words take in the picture: its
+   `textLength`, or 0.55 em a character (a full em for CJK). Widths come
+   from the font's own advance table. The first text of each size sets the
+   scale for that size, so a list's lines match; no label shrinks below 70%.
+   A label that still touches a label or stroke placed before it moves up
+   to 0.8 em sideways or 0.4 em up or down, then shrinks to 70% about its
+   middle; if nothing clears both, it clears the other labels.
 7. The driver adds strokes in batches every 350 ms, grouped by one
    `groupId` and tagged in `meta.drawThis`. Each batch is one undo step.
 
-The model sometimes repeats itself. If the same element appears 8 times in
-its last 60, the driver stops the drawing.
+The model sometimes goes round in circles: it writes the same element 8
+times in its last 60, or one tag runs past 3,000 characters (real ones stay
+under about 1,500). The driver then cuts its SVG back to just before the
+repeat, keeping one copy, and has the model carry on from there with that
+SVG as the start of its answer, 0.3 hotter each time. After two retries it
+stops the drawing.
 
 **Placement.** The drawing gets the picture's size and goes to its right,
 top-aligned, with a gap of 8% of the picture's size. Anything in the way
@@ -164,12 +221,12 @@ pushes it further right (frames don't count, their contents do). The camera
 then frames both.
 
 **Tuning.** `npm run render -- <out-dir> <file.svg>...` streams SVG files
-through the sketcher in random chunks and renders the original beside all
-three styles as PNGs, with stroke counts and timings. Add `--theme light`
-or `--mode true` (a photo's colours) as needed, and `--aspect 1.5` for a
-3:2 source, so a square canvas is cut to the picture as on the board. On 87 sample outputs
-of the model, a drawing takes under 15 ms to plan and needs a median of 420
-strokes in Hatch (4,100 at most, in Paint).
+through the sketcher in random chunks and renders the original beside the
+drawing as PNGs, with stroke counts and timings. Add `--theme light` as
+needed, and `--aspect 1.5` for a 3:2 source, so a square canvas is cut to
+the picture as on the board. On 87 sample outputs of the model, a drawing
+takes a median of 4 ms to plan (35 ms at most) and needs a median of 330
+strokes (2,400 at most).
 
 ## Development
 
@@ -194,7 +251,7 @@ src/
   shared/              driver ⇄ webview protocol, icons
   lib/svg/             streaming SVG parser and scene reader
   lib/draw/            stroke planning, hatching, geometry, elements
-  lib/                 placement, picture classifier, fp and guard helpers
+  lib/                 placement, fp and guard helpers
 scripts/               marketplace check, preview server, icons, render
 assets/icon.png        the app icon's source artwork (256 px, under the
                        marketplace's 256 KB limit); run `npm run icons`
@@ -225,3 +282,9 @@ step.
 - Colours are picked for the theme at the moment of drawing. Greys and
   blacks in drawings follow later theme changes; other colours do not.
 - Rotated pictures are drawn unrotated, at their unrotated size.
+- Turned text is laid level, so long turned labels can overlap their
+  neighbours.
+- Labels keep clear of strokes drawn before them, not after: a line the
+  model draws later can still cross a word.
+- The model now and then misreads a word, leaves out a line, or writes
+  words as pen strokes rather than text.
