@@ -29,6 +29,7 @@ describe("elements", () => {
             width: 19.88,
             height: 15.99,
             strokeWidth: 1.23,
+            spline: true,
             opacity: 0.5,
             groupId: "g1",
             meta: tag.meta,

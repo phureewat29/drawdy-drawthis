@@ -1,8 +1,8 @@
 import { describe, expect, it } from "@jest/globals";
-import { clipPolygon, clipPolyline, simplify, type Point } from "./geometry.ts";
+import { clipPolygon, clipPolyline, forSpline, simplify, type Point } from "./geometry.ts";
 import { hatch } from "./hatch.ts";
 import { ADAPTIVE_INK, legible, passesForBoard, penFor } from "./color.ts";
-import { planPrimitive } from "./plan.ts";
+import { penUnit, planPrimitive } from "./plan.ts";
 import { createSketcher, pictureArea } from "./sketcher.ts";
 
 const square = (x: number, y: number, size: number): Point[] => [
@@ -102,6 +102,88 @@ describe("hatch", () => {
     });
 });
 
+/** Points along Drawdy's spline through `w` (its catmullRomToBezier, sampled). */
+const splinePoints = (w: Point[], steps = 24): Point[] => {
+    const n = w.length;
+    const at = (i: number) => w[Math.min(n - 1, Math.max(0, i))];
+    const out: Point[] = [];
+    for (let i = 0; i < n - 1; i++) {
+        const [p0, p1, p2, p3] = [at(i - 1), at(i), at(i + 1), at(i + 2)];
+        const c1: Point = [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6];
+        const c2: Point = [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6];
+        for (let k = 0; k <= steps; k++) {
+            const t = k / steps, u = 1 - t;
+            out.push([
+                u * u * u * p1[0] + 3 * u * u * t * c1[0] + 3 * u * t * t * c2[0] + t * t * t * p2[0],
+                u * u * u * p1[1] + 3 * u * u * t * c1[1] + 3 * u * t * t * c2[1] + t * t * t * p2[1],
+            ]);
+        }
+    }
+    return out;
+};
+
+/** How far `p` is from the polyline. */
+const offLine = (p: Point, line: Point[]) =>
+    Math.min(
+        ...line.slice(1).map((b, i) => {
+            const a = line[i];
+            const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+            const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+            return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
+        })
+    );
+
+describe("spline strokes", () => {
+    // A hatch-like zig-zag: long rows joined by short steps, all sharp turns.
+    const zigzag: Point[] = [[0, 0], [300, 0], [300, 5], [0, 5], [0, 10], [300, 10]];
+
+    it("would overshoot sharp corners without extra points", () => {
+        const worst = Math.max(...splinePoints(zigzag).map((p) => offLine(p, zigzag)));
+        expect(worst).toBeGreaterThan(20);
+    });
+
+    it("stays within the corner radius of the line with them", () => {
+        const pinned = forSpline(zigzag, 0.7);
+        expect(pinned[0]).toEqual(zigzag[0]);
+        expect(pinned.at(-1)).toEqual(zigzag.at(-1));
+        expect(pinned.length).toBeLessThan(zigzag.length * 12);
+        const worst = Math.max(...splinePoints(pinned).map((p) => offLine(p, zigzag)));
+        expect(worst).toBeLessThan(0.7);
+    });
+
+    it("leaves short segments alone", () => {
+        expect(forSpline([[0, 0], [1, 0], [1, 1]], 0.7)).toEqual([[0, 0], [1, 0], [1, 1]]);
+    });
+
+    it("adds nothing to straight runs and gentle curves", () => {
+        const circle = Array.from({ length: 65 }, (_, i): Point => [100 * Math.cos((i / 64) * 2 * Math.PI), 100 * Math.sin((i / 64) * 2 * Math.PI)]);
+        circle[64] = circle[0];
+        expect(forSpline(circle, 0.7)).toHaveLength(circle.length);
+        expect(forSpline([[0, 0], [100, 0], [400, 0]], 0.7).length).toBeLessThan(8);
+    });
+});
+
+describe("pen sizes", () => {
+    const frameOf = (size: number) => ({ x: 0, y: 0, width: size, height: size });
+
+    it("grow with the square root of the drawing's size, not the size itself", () => {
+        expect(penUnit(frameOf(600))).toBeCloseTo(1);
+        expect(penUnit(frameOf(2400))).toBeCloseTo(2);
+        expect(penUnit(frameOf(150))).toBeCloseTo(0.5);
+    });
+
+    it("squeeze the picture's own line widths toward a normal pen", () => {
+        const widthOf = (svgWidth: number) => {
+            const line = { kind: "shape" as const, outline: [{ points: [[0, 300], [600, 300]] as Point[], closed: false }], fill: null, fillRule: "nonzero" as const, stroke: { paint: { color: "#c00", alpha: 1 }, width: svgWidth, dash: "solid" as const } };
+            return planPrimitive(line, 0, { style: "sketch", colorMode: "true", theme: "light", frame: FRAME }).strokes[0].width;
+        };
+        expect(widthOf(0.2)).toBeCloseTo(0.8); // a hairline still shows
+        expect(widthOf(1.4)).toBeCloseTo(1.4); // a normal line stays as it is
+        expect(widthOf(5.6)).toBeCloseTo(2.8); // four times as wide comes out twice as wide
+        expect(widthOf(60)).toBeCloseTo(6); // a band is capped
+    });
+});
+
 describe("plan", () => {
     const shape = (fill: string, outline: Point[], stroke?: string) => ({
         kind: "shape" as const,
@@ -118,7 +200,10 @@ describe("plan", () => {
         const painted = planPrimitive(s, 0, { style: "paint", colorMode: "true", theme: "light", frame: FRAME }).strokes;
         expect(sketch).toHaveLength(1);
         expect(hatched.length).toBeGreaterThan(1);
-        expect(painted.reduce((n, st) => n + st.points.length, 0)).toBeGreaterThan(hatched.reduce((n, st) => n + st.points.length, 0));
+        // Ink laid down: each stroke's length times its width.
+        const ink = (strokes: typeof painted) =>
+            strokes.reduce((n, st) => n + st.width * st.points.slice(1).reduce((d, p, i) => d + Math.hypot(p[0] - st.points[i][0], p[1] - st.points[i][1]), 0), 0);
+        expect(ink(painted)).toBeGreaterThan(2 * ink(hatched));
         expect(painted.every((st) => st.color === "#cc0000")).toBe(true);
     });
 

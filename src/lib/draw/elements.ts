@@ -25,6 +25,10 @@ export const strokeElement = (stroke: Stroke, id: string, tag: Tag): DrawdyEleme
         strokeWidth: round(stroke.width),
         opacity: round(stroke.opacity),
         strokeDash: stroke.dash,
+        // A spline is drawn at exactly `strokeWidth`. Without it Drawdy
+        // guesses pen pressure from how far apart the points are, and the
+        // same pen comes out anywhere from 0.8 to 1.8 times as wide.
+        spline: true,
         groupId: tag.groupId,
         meta: tag.meta,
     };

@@ -7,7 +7,7 @@
 import { parseColor } from "../svg/color.ts";
 import type { Dash, Paint, Primitive, ShapePrimitive } from "../svg/scene.ts";
 import { passesForBoard, penFor, type BoardTheme, type ColorMode } from "./color.ts";
-import { boundsOf, clipPolygon, clipPolyline, signedArea, simplify, type Point, type Rect } from "./geometry.ts";
+import { boundsOf, clipPolygon, clipPolyline, forSpline, signedArea, simplify, type Point, type Rect } from "./geometry.ts";
 import { hatch } from "./hatch.ts";
 
 export type DrawStyle = "sketch" | "hatch" | "paint";
@@ -51,25 +51,63 @@ const LARGE_REGION = { share: 0.15, spacing: 1.5, opacity: 0.6 } as const;
 
 /**
  * Pen sizes, in "reference pixels": a drawing 600 units across uses these
- * as they are, and larger or smaller drawings scale them.
+ * as they are (see `penUnit` for other sizes). Strokes are drawn at exactly
+ * these widths. Hatching is finer than the outlines it fills, as a person
+ * would draw it.
  */
 const PEN = {
-    outline: 1.2,
-    sketchOutline: 1.6,
-    hatchWidth: 1.4,
+    outline: 1.4,
+    sketchOutline: 1.7,
+    hatchWidth: 1.1,
     hatchSpacing: 5,
-    paintWidth: 4.2,
+    paintWidth: 3.8,
     paintSpacing: 3.3,
-    minStroke: 0.75,
-    maxStroke: 40,
     /** Curves may stray this far when simplified. */
     simplify: 0.3,
 } as const;
 
 const REFERENCE_SIZE = 600;
 
-/** Board units per reference pixel for a drawing of this size. */
-export const penUnit = (frame: Rect): number => Math.max(0.25, Math.max(frame.width, frame.height) / REFERENCE_SIZE);
+/**
+ * How pens grow with the drawing: as the square root of its size. Scaling
+ * them with the size itself made a big picture's drawing look as if done
+ * in marker and a small one's in hairlines; a person picks a slightly
+ * bolder pen for a bigger page, not a pen four times as wide.
+ */
+const PEN_GROWTH = 0.5;
+const PEN_UNIT = { min: 0.4, max: 4 } as const;
+
+/** Board units per reference pixel of pen for a drawing of this size. */
+export const penUnit = (frame: Rect): number =>
+    Math.min(PEN_UNIT.max, Math.max(PEN_UNIT.min, (Math.max(frame.width, frame.height) / REFERENCE_SIZE) ** PEN_GROWTH));
+
+/** Board units per reference pixel of the picture itself: how its SVG was scaled. */
+const pictureUnit = (frame: Rect): number => Math.max(frame.width, frame.height) / REFERENCE_SIZE;
+
+/**
+ * The picture's own line widths, in reference pixels, squeezed toward the
+ * normal pen: a line k times as wide as normal is drawn about √k times as
+ * wide, within `min`..`max`. Hairlines stay visible, and a thick band
+ * reads as a bold line instead of a blob.
+ */
+const LINE = { normal: 1.4, squeeze: 0.5, min: 0.8, max: 6 } as const;
+
+/** A shape's edge is bolder on big shapes than on small details, within these factors. */
+const OUTLINE_WEIGHT = { size: 150, growth: 0.2, min: 0.8, max: 1.25 } as const;
+
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+/** Board width for a line the picture draws `boardWidth` wide. */
+const lineWidth = (boardWidth: number, frame: Rect): number => {
+    const reference = boardWidth / pictureUnit(frame);
+    return clamp(LINE.normal * (reference / LINE.normal) ** LINE.squeeze, LINE.min, LINE.max) * penUnit(frame);
+};
+
+/** Board width for the edge of a region this big, drawn with a pen `pen` reference pixels wide. */
+const outlineWidth = (bounds: Rect, pen: number, frame: Rect): number => {
+    const size = Math.hypot(bounds.width, bounds.height) / pictureUnit(frame);
+    return pen * clamp((size / OUTLINE_WEIGHT.size) ** OUTLINE_WEIGHT.growth, OUTLINE_WEIGHT.min, OUTLINE_WEIGHT.max) * penUnit(frame);
+};
 
 /** Lightness (0..1, luma) and spread between channels (0..255, how far from grey). */
 const tone = (hex: string): { lightness: number; spread: number } | null => {
@@ -102,9 +140,18 @@ const jitter = (index: number, spread: number): number => {
 const polylineArea = (rings: readonly (readonly Point[])[]): number =>
     Math.abs(rings.reduce((s, r) => s + signedArea(r), 0));
 
+/** Corners of a spline stroke round off to about this share of its width. */
+const CORNER = 0.5;
+
 const strokeFrom = (points: Point[], paint: Paint, width: number, dash: Dash, options: PlanOptions, fade = 1): Stroke => {
     const pen = penFor(paint.color, options.colorMode, options.theme);
-    return { points, color: pen.color, width, opacity: Math.min(1, paint.alpha) * pen.alpha * fade, dash };
+    return {
+        points: process.env.NOPIN ? points : forSpline(points, Math.max(0.25, width * CORNER)),
+        color: pen.color,
+        width,
+        opacity: Math.min(1, paint.alpha) * pen.alpha * fade,
+        dash,
+    };
 };
 
 const planShape = (shape: ShapePrimitive, index: number, options: PlanOptions): Stroke[] => {
@@ -146,7 +193,7 @@ const planShape = (shape: ShapePrimitive, index: number, options: PlanOptions): 
         }
         // The region's edge, in its own colour, unless a stroke will draw it anyway.
         if (!stroke || style !== "sketch") {
-            const width = (style === "sketch" ? PEN.sketchOutline : PEN.outline) * u;
+            const width = outlineWidth(bounds, style === "sketch" ? PEN.sketchOutline : PEN.outline, frame);
             for (const ring of rings) {
                 const points = simplify([...ring, ring[0]], PEN.simplify * u);
                 if (points.length >= 2) strokes.push(strokeFrom(points, fill, width, "solid", options));
@@ -155,7 +202,7 @@ const planShape = (shape: ShapePrimitive, index: number, options: PlanOptions): 
     }
 
     if (stroke) {
-        const width = Math.min(PEN.maxStroke * u, Math.max(PEN.minStroke, stroke.width));
+        const width = lineWidth(stroke.width, frame);
         for (const line of shape.outline) {
             const pts = line.closed && line.points.length > 2 ? [...line.points, line.points[0]] : line.points;
             for (const run of clipPolyline(pts, frame)) {

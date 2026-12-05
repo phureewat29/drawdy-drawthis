@@ -117,6 +117,55 @@ const perpendicularDistance = (p: Point, a: Point, b: Point): number => {
     return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
 };
 
+/** Extra points along a segment sit this many times further out each step (see `forSpline`). */
+const SPLINE_SPREAD = 4;
+/** At a sharp turn the first extra point sits this many corner radii away, further on gentle turns. */
+const SPLINE_TURN = 4;
+
+/**
+ * Points for a Drawdy spline stroke, which runs a Catmull-Rom curve through
+ * every point. Through sparse points such a curve strays: past a sharp
+ * corner by up to a sixth of the segment before it, and back past a short
+ * segment that meets a long one. Extra points near such places, starting
+ * close and spreading SPLINE_SPREAD times further each step, hold the curve
+ * to within about `radius` of the line. Straight runs and gentle curves get
+ * none.
+ */
+export const forSpline = (points: readonly Point[], radius: number): Point[] => {
+    const n = points.length;
+    if (n < 3 || radius <= 0) return [...points];
+    // Drawdy closes the curve into a loop when the stroke ends where it starts.
+    const closed = n > 3 && points[0][0] === points[n - 1][0] && points[0][1] === points[n - 1][1];
+    const lengths = points.slice(1).map((p, i) => Math.hypot(p[0] - points[i][0], p[1] - points[i][1]));
+    // The longest piece of line that may touch each point.
+    const reach = points.map((_, i) => {
+        const end = i === 0 || i === n - 1;
+        if (end && !closed) return Infinity;
+        const [before, after] = end ? [n - 2, 0] : [i - 1, i];
+        const [a, b] = [lengths[before], lengths[after]];
+        if (a === 0 || b === 0) return radius / 2;
+        const [p, q, r] = [points[before], points[after], points[after + 1]];
+        const cos = ((q[0] - p[0]) * (r[0] - q[0]) + (q[1] - p[1]) * (r[1] - q[1])) / (a * b);
+        const turn = Math.acos(Math.max(-1, Math.min(1, cos)));
+        const bend = turn < 1e-3 ? Infinity : (SPLINE_TURN * radius) / Math.sin(Math.min(turn, Math.PI / 2));
+        return Math.max(radius / 2, Math.min(bend, SPLINE_SPREAD * Math.min(a, b)));
+    });
+    const out: Point[] = [points[0]];
+    for (let i = 1; i < n; i++) {
+        const [a, b, length] = [points[i - 1], points[i], lengths[i - 1]];
+        const at = (d: number): Point => [a[0] + ((b[0] - a[0]) * d) / length, a[1] + ((b[1] - a[1]) * d) / length];
+        const near = (first: number): number[] => {
+            const out: number[] = [];
+            for (let d = first; d < length / 2; d *= SPLINE_SPREAD) out.push(d);
+            return out;
+        };
+        for (const d of near(reach[i - 1])) out.push(at(d));
+        for (const d of near(reach[i]).reverse()) out.push(at(length - d));
+        out.push(b);
+    }
+    return out;
+};
+
 /** Ramer–Douglas–Peucker: drops points that move the line less than `tolerance`. */
 export const simplify = (points: readonly Point[], tolerance: number): Point[] => {
     if (points.length <= 2) return [...points];
