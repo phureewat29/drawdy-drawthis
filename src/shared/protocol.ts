@@ -69,9 +69,6 @@ export const TRANSFORMERS = {
     sha256: "8b5a3171f8876bab2b1820a7d65eb87628e3d30bb5ea85b9dd398e76eb34decb",
 } as const;
 
-/** What the picture is: the model writes drawings more strictly than photos. */
-export type PictureKind = "auto" | "drawing" | "photo";
-
 export type Crop = { topLeft: [number, number]; bottomRight: [number, number] };
 
 export type WebviewConfig = {
@@ -136,7 +133,6 @@ export type DriverToWebview =
           runId: string;
           image: Blob;
           crop: Crop | null;
-          kind: PictureKind;
           /** SVG the model already wrote, to carry on from rather than start over. */
           prefix: string;
           /** 0 for a fresh start; each retry after a loop samples more freely. */
@@ -163,8 +159,8 @@ export const webviewToDriver = g.union(
     g.object({ type: g.literal("store-get"), requestId: g.number, key: g.string }),
     g.object({ type: g.literal("store-put"), requestId: g.number, key: g.string, value: record }),
     g.object({ type: g.literal("store-delete"), requestId: g.number, key: g.string }),
-    /** The model began writing; `kind` is what the picture was read as. */
-    g.object({ type: g.literal("gen-started"), runId: g.string, kind: g.oneOf(["drawing", "photo"] as const) }),
+    /** The model began writing. */
+    g.object({ type: g.literal("gen-started"), runId: g.string }),
     /** The next piece of SVG text. */
     g.object({ type: g.literal("svg"), runId: g.string, text: g.string, tokens: g.number }),
     g.object({ type: g.literal("gen-done"), runId: g.string, tokens: g.number, ms: g.number, stopped: g.boolean }),

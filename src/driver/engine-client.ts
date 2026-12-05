@@ -1,10 +1,10 @@
-import type { Crop, EngineState, PictureKind, WebviewToDriver } from "../shared/protocol.ts";
+import type { Crop, EngineState, WebviewToDriver } from "../shared/protocol.ts";
 import type { Channel } from "./channel.ts";
 import type { Store } from "./store.ts";
 
 export type GenerationHandlers = {
-    /** The model began writing; `kind` is what the picture was read as. */
-    onStarted: (kind: "drawing" | "photo") => void;
+    /** The model began writing. */
+    onStarted: () => void;
     onText: (text: string, tokens: number) => void;
     onDone: (result: { tokens: number; ms: number; stopped: boolean }) => void;
     onFailed: (message: string) => void;
@@ -13,7 +13,6 @@ export type GenerationHandlers = {
 export type GenerationRequest = {
     image: Blob;
     crop: Crop | null;
-    kind: PictureKind;
     /** SVG the model already wrote, to carry on from. */
     prefix: string;
     /** 0 for a fresh start; each retry after a loop samples more freely. */
@@ -87,7 +86,7 @@ export const createEngineClient = (deps: { channel: Channel; store: Store }): En
                 state = message.state;
                 return;
             case "gen-started":
-                return runs.get(message.runId)?.onStarted(message.kind);
+                return runs.get(message.runId)?.onStarted();
             case "svg":
                 return runs.get(message.runId)?.onText(message.text, message.tokens);
             case "gen-done":

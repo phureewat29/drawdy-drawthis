@@ -187,7 +187,7 @@ export const createRunner = (deps: RunnerDeps): Runner => {
 
         let attempt = 0;
         const generate = (prefix: string): Promise<void> =>
-            engine.generate(run.generation, { image: source.image, crop: source.crop, kind: "auto", prefix, attempt }, {
+            engine.generate(run.generation, { image: source.image, crop: source.crop, prefix, attempt }, {
                 onStarted: () => {
                     sketcher = createSketcher({ frame, theme: theme() });
                     // What the model already wrote is on the board; it only
@@ -202,15 +202,18 @@ export const createRunner = (deps: RunnerDeps): Runner => {
                     take(sketcher.feed(text));
                     run.info.shapes = sketcher.elements();
                     tell();
-                    // The model is done once the SVG closes, and going in
-                    // circles if it writes the same elements again and again.
-                    if (sketcher.finished() || sketcher.repeating()) engine.stop(run.generation);
+                    // The model is done once the SVG closes, and going in circles
+                    // if it writes the same elements again and again, or one without end.
+                    if (sketcher.finished() || sketcher.repeating() || sketcher.runaway()) engine.stop(run.generation);
                 },
                 onDone: ({ stopped }) => {
                     const looped = sketcher?.repeated() ?? null;
-                    if (looped && !run.stopRequested) {
-                        // Back to just before the loop, sampling more freely.
-                        const cut = attempt < RETRIES ? resumePoint(written, looped) : null;
+                    const runaway = sketcher?.runaway() ?? false;
+                    if ((looped || runaway) && !run.stopRequested) {
+                        // Back to just before the loop, sampling more freely. A runaway
+                        // tag is still open: its "<" is the last one written.
+                        const start = looped ? resumePoint(written, looped) : written.lastIndexOf("<");
+                        const cut = attempt < RETRIES && start !== null && start > 0 ? start : null;
                         if (cut === null) return void end("stopped", "Stopped when the model began repeating itself.");
                         attempt++;
                         written = written.slice(0, cut);

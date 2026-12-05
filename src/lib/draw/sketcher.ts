@@ -28,6 +28,8 @@ export type Sketcher = {
     repeating: () => boolean;
     /** The opening tag it keeps repeating, once `repeating`. */
     repeated: () => string | null;
+    /** Whether the model has gone on writing one tag far longer than any real one. */
+    runaway: () => boolean;
     /** Whether the SVG has ended. */
     finished: () => boolean;
 };
@@ -37,7 +39,13 @@ const DEFAULT_CANVAS = 2048;
 /** How far curves may stray when flattened, in reference pixels. */
 const TOLERANCE = 0.35;
 const REPEAT_WINDOW = 60;
-const REPEAT_LIMIT = 2;
+const REPEAT_LIMIT = 8;
+/**
+ * Characters one tag may run to before it counts as a loop inside it, such
+ * as one curve written over and over in a single path. Real tags stay under
+ * about 1,500.
+ */
+const RUNAWAY_TAG = 3000;
 
 const canvasOf = (root: SvgNode): ViewBox => {
     const vb = parseViewBox(root.attrs.viewBox);
@@ -108,7 +116,16 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
 
     const signature = (node: SvgNode) => node.raw + (node.name === "text" ? JSON.stringify(node.children.map((c) => c.text)) : "");
 
+    /** Characters since the last tag ended. */
+    let inTag = 0;
+    /** Labels placed so far, so the same words written twice in one place (a shadow, a slip) go down once. */
+    const placed: Label[] = [];
+    const isTwin = (label: Label) =>
+        placed.some((p) => p.text === label.text && Math.hypot(p.x - label.x, p.y - label.y) < 0.5 * label.fontSize);
+
     const feed = (chunk: string): Plan => {
+        const end = chunk.lastIndexOf(">");
+        inTag = end >= 0 ? chunk.length - end - 1 : inTag + chunk.length;
         const strokes: Stroke[] = [];
         const labels: Label[] = [];
         for (const node of stream.feed(chunk)) {
@@ -126,7 +143,11 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
                 const plan = planPrimitive(primitive, count, { theme: options.theme, frame: area, surface });
                 surface = surfaceOf(primitive, area, surface) ?? surface;
                 strokes.push(...plan.strokes);
-                labels.push(...plan.labels);
+                for (const label of plan.labels) {
+                    if (isTwin(label)) continue;
+                    placed.push(label);
+                    labels.push(label);
+                }
             }
             count++;
         }
@@ -139,6 +160,7 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
         elements: () => count,
         repeating: () => repeated !== null,
         repeated: () => repeated,
+        runaway: () => inTag > RUNAWAY_TAG,
         finished: () => stream.finished(),
     };
 };

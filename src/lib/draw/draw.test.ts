@@ -336,6 +336,25 @@ describe("sketcher", () => {
         expect(sketcher.repeated()).toBe(`<path d="M1 1L5 5" stroke="red"/>`);
     });
 
+    it("writes the same words in the same place once", () => {
+        const sketcher = createSketcher({ frame: FRAME, theme: "light" });
+        const { labels } = sketcher.feed(
+            `<svg viewBox="0 0 600 600"><text x="90" y="242" font-size="46">Quadratic formula</text><text x="93" y="244" font-size="46">Quadratic formula</text>` +
+                `<text x="90" y="400" font-size="46">Quadratic formula</text></svg>`
+        );
+        expect(labels.map((l) => l.y)).toHaveLength(2);
+    });
+
+    it("notices one tag that never ends", () => {
+        const sketcher = createSketcher({ frame: FRAME, theme: "light" });
+        sketcher.feed(`<svg viewBox="0 0 1024 1024"><path d="M97 217`);
+        for (let i = 0; i < 150; i++) sketcher.feed(`Q101 213 107 216L111 220`);
+        expect(sketcher.runaway()).toBe(true);
+        // A long tag that ends is fine.
+        sketcher.feed(`Z"/>`);
+        expect(sketcher.runaway()).toBe(false);
+    });
+
     it("picks up after a loop with one copy kept, and the picture's own copies too", () => {
         const box = `<path d="M0 0H9V9Z" stroke="#333"/>`;
         const star = `<path d="M5 0 9 9 0 3Z" stroke="green"/>`;

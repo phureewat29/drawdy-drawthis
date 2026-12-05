@@ -1,4 +1,3 @@
-import { classifyPixels } from "../lib/picture.ts";
 import { appIcon } from "../shared/app-icon.ts";
 import type { WebviewConfig } from "../shared/protocol.ts";
 import { createEngine } from "../webview/engine.ts";
@@ -28,10 +27,9 @@ const inlineSafe = (js: string): string =>
 export const webviewScript = (config: WebviewConfig): string =>
     [
         "const importModule = (url) => import(url);",
-        `const classifyPixels = ${classifyPixels.toString()};`,
         `const createEngine = ${createEngine.toString()};`,
         `const createPanel = ${createPanel.toString()};`,
-        `(${webviewMain.toString()})(${JSON.stringify(config)}, { createEngine, createPanel, classifyPixels, importModule });`,
+        `(${webviewMain.toString()})(${JSON.stringify(config)}, { createEngine, createPanel, importModule });`,
     ].join("\n");
 
 export const webviewHtml = (themeCss: string, config: WebviewConfig): string => `<!doctype html>

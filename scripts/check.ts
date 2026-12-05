@@ -136,11 +136,10 @@ const runWebview = async (html: string): Promise<{ posted: string[]; errors: str
         }),
     });
     dom.window.eval(script);
-    const run = { id: "r1", style: "hatch", shapes: 12, elements: 140, startedAt: Date.now() - 65_000, onBoard: true };
+    const run = { id: "r1", shapes: 12, elements: 140, startedAt: Date.now() - 65_000, onBoard: true };
     for (const message of [
         { type: "setup", needed: true },
         { type: "setup", needed: false },
-        { type: "settings", style: "paint" },
         { type: "selection", selection: { kind: "image" } },
         { type: "run", run: { ...run, phase: "drawing" } },
         { type: "run", run: { ...run, phase: "done", endedAt: Date.now() } },

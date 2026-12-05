@@ -1,7 +1,6 @@
 import { describe, expect, it } from "@jest/globals";
 import { labelElement, strokeElement } from "./draw/elements.ts";
 import { textWidth } from "./draw/plan.ts";
-import { classifyPixels } from "./picture.ts";
 import { gapFor, placeBeside, union } from "./place.ts";
 
 const tag = { groupId: "g1", meta: { drawThis: { run: "r1" } } };
@@ -71,23 +70,5 @@ describe("placement", () => {
 
     it("unions rects", () => {
         expect(union([source, { x: 200, y: -10, width: 10, height: 10 }])).toEqual({ x: 0, y: -10, width: 210, height: 90 });
-    });
-});
-
-describe("picture kind", () => {
-    const pixels = (n: number, color: (i: number) => [number, number, number]) => {
-        const data = new Uint8ClampedArray(n * 4);
-        for (let i = 0; i < n; i++) data.set([...color(i), 255], i * 4);
-        return data;
-    };
-
-    it("reads flat colours as a drawing", () => {
-        expect(classifyPixels(pixels(4096, (i) => (i % 3 === 0 ? [0, 0, 0] : [255, 255, 255])))).toBe("drawing");
-    });
-
-    it("reads a spread of colours as a photo", () => {
-        let seed = 1;
-        const rand = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) >> 16) & 255;
-        expect(classifyPixels(pixels(4096, () => [rand(), rand(), rand()]))).toBe("photo");
     });
 });

@@ -1,4 +1,3 @@
-import type { classifyPixels } from "../lib/picture.ts";
 import type { DriverToWebview, WebviewConfig, WebviewToDriver } from "../shared/protocol.ts";
 import type { createEngine } from "./engine.ts";
 import type { createPanel } from "./panel.ts";
@@ -6,7 +5,6 @@ import type { createPanel } from "./panel.ts";
 export type Factories = {
     createEngine: typeof createEngine;
     createPanel: typeof createPanel;
-    classifyPixels: typeof classifyPixels;
     importModule: (url: string) => Promise<unknown>;
 };
 
@@ -17,7 +15,7 @@ export type Factories = {
  */
 export const webviewMain = (
     config: WebviewConfig,
-    { createEngine, createPanel, classifyPixels, importModule }: Factories
+    { createEngine, createPanel, importModule }: Factories
 ): void => {
     const api = acquireDrawdyApi();
     const post = (message: WebviewToDriver) => api.postMessage(message);
@@ -26,7 +24,6 @@ export const webviewMain = (
         config,
         post,
         importModule,
-        classifyPixels,
         onState: (state) => panel.dispatch({ type: "engine", state }),
     });
     const theme = document.getElementById("theme");

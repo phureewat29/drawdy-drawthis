@@ -1,5 +1,4 @@
-import type { classifyPixels } from "../lib/picture.ts";
-import type { Crop, DriverToWebview, EngineState, ModelFile, PictureKind, WebviewConfig, WebviewToDriver } from "../shared/protocol.ts";
+import type { Crop, DriverToWebview, EngineState, ModelFile, WebviewConfig, WebviewToDriver } from "../shared/protocol.ts";
 import type { CustomCache, Model, Processor, ProgressInfo, RawImage, StoppingCriteria, Transformers } from "./transformers.ts";
 
 export type EngineDeps = {
@@ -12,7 +11,6 @@ export type EngineDeps = {
      * not exist in the webview.
      */
     importModule: (url: string) => Promise<unknown>;
-    classifyPixels: typeof classifyPixels;
 };
 
 export type Engine = {
@@ -29,7 +27,7 @@ export type Engine = {
  * webview, so it may only use its parameters, browser globals and what it
  * defines itself.
  */
-export const createEngine = ({ config, post, onState, importModule, classifyPixels }: EngineDeps): Engine => {
+export const createEngine = ({ config, post, onState, importModule }: EngineDeps): Engine => {
     const { model: MODEL } = config;
     /** Downloads are stored in pieces this size, so an interrupted one resumes. */
     const CHUNK_BYTES = 64 * 1024 * 1024;
@@ -44,8 +42,13 @@ export const createEngine = ({ config, post, onState, importModule, classifyPixe
      */
     const SIDE = 2048;
     const PAD_GREY = "rgb(127, 127, 127)";
-    /** Low temperature keeps diagrams exact; photos read better with a little freedom. */
-    const TEMPERATURE = { drawing: 0.2, photo: 0.6 } as const;
+    /**
+     * Low, for notes, plans and diagrams: their words and lines come out
+     * exact. Sampling, not always the likeliest word, keeps the model out of
+     * the ruts that greedy decoding falls into, such as one letter drawn
+     * over and over.
+     */
+    const TEMPERATURE = 0.2;
     /** After a loop, each retry samples this much more freely, up to MAX_TEMPERATURE, to leave the rut. */
     const RETRY_HEAT = 0.3;
     const MAX_TEMPERATURE = 1;
@@ -394,7 +397,7 @@ export const createEngine = ({ config, post, onState, importModule, classifyPixe
      * was trained on opaque pictures), scaled up or down to fit SIDE × SIDE
      * and centred on grey.
      */
-    const prepareImage = async (lib: Transformers, blob: Blob, crop: Crop | null, kind: PictureKind) => {
+    const prepareImage = async (lib: Transformers, blob: Blob, crop: Crop | null) => {
         const image = await decode(blob);
         const [x0, y0] = crop?.topLeft ?? [0, 0];
         const [x1, y1] = crop?.bottomRight ?? [1, 1];
@@ -418,13 +421,12 @@ export const createEngine = ({ config, post, onState, importModule, classifyPixe
             ctx.drawImage(image, sx, sy, sw, sh, x, y, w, h);
             return ctx.getImageData(0, 0, canvas.width, canvas.height).data;
         };
-        const read = kind === "auto" ? classifyPixels(draw(96, 96)) : kind;
         const fit = SIDE / Math.max(sw, sh);
         const width = Math.max(1, Math.round(sw * fit));
         const height = Math.max(1, Math.round(sh * fit));
         const raw: RawImage = new lib.RawImage(draw(width, height, SIDE), SIDE, SIDE, 4);
         if ("close" in image && typeof image.close === "function") image.close();
-        return { raw, read };
+        return raw;
     };
 
     // A drawing in progress, and drawings stopped before they began.
@@ -443,12 +445,12 @@ export const createEngine = ({ config, post, onState, importModule, classifyPixe
         try {
             await load();
             const lib = await loadLibrary();
-            const { raw, read } = await prepareImage(lib, message.image, message.crop, message.kind);
+            const raw = await prepareImage(lib, message.image, message.crop);
             if (cancelled.delete(runId)) {
                 post({ type: "gen-done", runId, tokens: 0, ms: Math.round(performance.now() - started), stopped: true });
                 return;
             }
-            post({ type: "gen-started", runId, kind: read });
+            post({ type: "gen-started", runId });
             // Carrying on after a loop: the SVG so far is the start of the answer.
             const inputs = await processor!(raw, PROMPT + message.prefix);
             stopping = new lib.InterruptableStoppingCriteria();
@@ -476,7 +478,7 @@ export const createEngine = ({ config, post, onState, importModule, classifyPixe
             await model!.generate({
                 ...inputs,
                 do_sample: true,
-                temperature: Math.min(MAX_TEMPERATURE, TEMPERATURE[read] + RETRY_HEAT * message.attempt),
+                temperature: Math.min(MAX_TEMPERATURE, TEMPERATURE + RETRY_HEAT * message.attempt),
                 max_new_tokens: MAX_NEW_TOKENS,
                 repetition_penalty: 1.0,
                 streamer,

@@ -127,6 +127,18 @@ landscape took 17), though its main shapes are down within about 5.
    hundreds of short ones. Paint uses thick strokes packed tight; Sketch
    draws outlines only. A white or pale fill covering half the drawing is
    its paper, and is skipped.
+
+   Pen widths (`plan.ts`) are set for a drawing 600 units across and grow
+   with the square root of its size, so a picture four times as big gets
+   pens twice as wide. Outlines of big shapes are up to a quarter bolder
+   than small details, and hatching is finer than outlines. The picture's
+   own line widths are squeezed toward a normal pen: a line four times as
+   wide comes out twice as wide, within 0.8 to 6 reference pixels.
+   Strokes go to Drawdy as splines, which it draws at exactly their width;
+   otherwise it guesses pen pressure from how far apart the points are, and
+   the same pen comes out 0.8 to 1.8 times as wide. A spline runs a curve
+   through every point and would swing wide at sharp corners, so
+   `forSpline` adds points there to hold it to the line.
 5. Colours (`src/lib/draw/color.ts`) depend on the board's theme, read from
    the driver's styling when a drawing starts. In a drawing, every grey and
    black becomes Drawdy's adaptive ink (`oklch(0.25 0.005 260)`), dark on a
@@ -209,8 +221,7 @@ step.
   webviews on Drawdy's main thread, so drawing there would make the board
   stutter.
 - The first run downloads 2.5 GB (3.5 GB without `shader-f16`).
-- Fills are drawn as strokes: Drawdy's freehand strokes have no fill, a
-  fixed width and no pressure.
+- Fills are drawn as strokes: Drawdy's freehand strokes have no fill.
 - Colours are picked for the theme at the moment of drawing. Greys and
   blacks in drawings follow later theme changes; other colours do not.
 - Rotated pictures are drawn unrotated, at their unrotated size.

@@ -26,9 +26,6 @@ const ICONS = {
     download: "download",
     draw: "pencil-line",
     stop: "square",
-    sketch: "pencil",
-    hatch: "hash",
-    paint: "paintbrush",
 } as const;
 
 const svgOf = (name: string): string =>
