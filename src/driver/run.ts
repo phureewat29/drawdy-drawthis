@@ -1,10 +1,10 @@
 import type { DrawdyElementSchema } from "@drawdy/driver-protocol";
 import { labelElement, strokeElement, type Tag } from "../lib/draw/elements.ts";
 import type { BoardTheme, Plan } from "../lib/draw/plan.ts";
-import { createSketcher, type Sketcher } from "../lib/draw/sketcher.ts";
+import { createSketcher, resumePoint, type Sketcher } from "../lib/draw/sketcher.ts";
 import { serial } from "../lib/fp.ts";
 import { placeBeside, union, type Rect } from "../lib/place.ts";
-import type { DrawStyle, RunInfo, Tone } from "../shared/protocol.ts";
+import type { RunInfo, Tone } from "../shared/protocol.ts";
 import { focus } from "./camera.ts";
 import { explain, type Ddp } from "./ddp.ts";
 import type { EngineClient } from "./engine-client.ts";
@@ -23,7 +23,7 @@ export type RunnerDeps = {
 
 export type Runner = {
     /** Draws the selection beside it. */
-    start: (style: DrawStyle) => Promise<void>;
+    start: () => Promise<void>;
     stop: () => void;
     /** Takes the last drawing off the board (one undo step brings it back). */
     remove: () => Promise<void>;
@@ -36,6 +36,8 @@ const FLUSH_EVERY_MS = 350;
 const MAX_BATCH = 400;
 /** The panel hears about progress at most this often. */
 const REPORT_EVERY_MS = 300;
+/** Times a model that loops is set back on track, from just before the loop, before the drawing stops. */
+const RETRIES = 2;
 
 const isFinite2 = ([x, y]: readonly [number, number]) => Number.isFinite(x) && Number.isFinite(y);
 
@@ -58,6 +60,8 @@ const obstacles = async (ddp: Ddp, source: Source): Promise<Rect[]> => {
 
 type Active = {
     info: RunInfo;
+    /** The engine's id for the model's current attempt at this drawing. */
+    generation: string;
     ids: string[];
     stopRequested: boolean;
     finished: boolean;
@@ -87,7 +91,7 @@ export const createRunner = (deps: RunnerDeps): Runner => {
         report(active ? { ...active.info } : null);
     };
 
-    const start = async (style: DrawStyle) => {
+    const start = async () => {
         if (active && !active.finished) {
             notify("Already drawing. Stop it first, or wait for it to finish.", "info");
             return;
@@ -99,18 +103,18 @@ export const createRunner = (deps: RunnerDeps): Runner => {
         }
         const frame = placeBeside(source.rect, await obstacles(ddp, source).catch(() => []));
         const runId = generateId();
-        const tag: Tag = { groupId: generateId(), meta: { drawThis: { run: runId, style } } };
+        const tag: Tag = { groupId: generateId(), meta: { drawThis: { run: runId } } };
         let settle = () => {};
         const run: Active = {
             info: {
                 id: runId,
                 phase: "reading",
-                style,
                 shapes: 0,
                 elements: 0,
                 startedAt: Date.now(),
                 onBoard: false,
             },
+            generation: runId,
             ids: [],
             stopRequested: false,
             finished: false,
@@ -177,21 +181,18 @@ export const createRunner = (deps: RunnerDeps): Runner => {
         };
         function fail(err: unknown) {
             if (run.finished) return;
-            engine.stop(runId);
+            engine.stop(run.generation);
             void end("failed", explain(err));
         }
 
-        await engine.generate(
-            runId,
-            { image: source.image, crop: source.crop, kind: "auto" },
-            {
-                onStarted: (read) => {
-                    sketcher = createSketcher({
-                        frame,
-                        style,
-                        colorMode: read === "drawing" ? "ink" : "true",
-                        theme: theme(),
-                    });
+        let attempt = 0;
+        const generate = (prefix: string): Promise<void> =>
+            engine.generate(run.generation, { image: source.image, crop: source.crop, kind: "auto", prefix, attempt }, {
+                onStarted: () => {
+                    sketcher = createSketcher({ frame, theme: theme() });
+                    // What the model already wrote is on the board; it only
+                    // brings the sketcher to where the model picks up.
+                    if (prefix) sketcher.feed(prefix);
                     run.info.phase = "drawing";
                     tell(true);
                 },
@@ -203,12 +204,18 @@ export const createRunner = (deps: RunnerDeps): Runner => {
                     tell();
                     // The model is done once the SVG closes, and going in
                     // circles if it writes the same elements again and again.
-                    if (sketcher.finished() || sketcher.repeating()) engine.stop(runId);
+                    if (sketcher.finished() || sketcher.repeating()) engine.stop(run.generation);
                 },
                 onDone: ({ stopped }) => {
-                    const looped = sketcher?.repeating() ?? false;
-                    if (looped) {
-                        void end("stopped", "Stopped when the model began repeating itself.");
+                    const looped = sketcher?.repeated() ?? null;
+                    if (looped && !run.stopRequested) {
+                        // Back to just before the loop, sampling more freely.
+                        const cut = attempt < RETRIES ? resumePoint(written, looped) : null;
+                        if (cut === null) return void end("stopped", "Stopped when the model began repeating itself.");
+                        attempt++;
+                        written = written.slice(0, cut);
+                        run.generation = `${runId}:${attempt}`;
+                        void generate(written).catch(fail);
                     } else if (run.stopRequested) {
                         void end("stopped");
                     } else if (!sketcher || sketcher.elements() === 0) {
@@ -218,14 +225,14 @@ export const createRunner = (deps: RunnerDeps): Runner => {
                     }
                 },
                 onFailed: (message) => void end("failed", message),
-            }
-        );
+            });
+        await generate("");
     };
 
     const stop = () => {
         if (!active || active.finished) return;
         active.stopRequested = true;
-        engine.stop(active.info.id);
+        engine.stop(active.generation);
     };
 
     const remove = async () => {

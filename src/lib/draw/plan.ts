@@ -1,18 +1,18 @@
 /**
- * Plans the freehand strokes for each drawing primitive: outlines in the
- * shape's own colours, plus a hatch or a dense paint fill, depending on the
- * style the user picked.
+ * Plans the freehand strokes for each drawing primitive, judging every shape
+ * against the surface the picture is drawn on (its paper, whiteboard or
+ * blackboard): the surface itself is left out, thin and small marks that
+ * stand out from it are drawn solid (writing, walls, arrowheads, dots),
+ * pale tints get an outline, and only larger, strongly coloured areas are
+ * hatched.
  */
 
-import { parseColor } from "../svg/color.ts";
 import type { Dash, Paint, Primitive, ShapePrimitive } from "../svg/scene.ts";
-import { passesForBoard, penFor, type BoardTheme, type ColorMode } from "./color.ts";
+import { difference, isPaperOn, over, penFor, type BoardTheme } from "./color.ts";
 import { boundsOf, clipPolygon, clipPolyline, forSpline, signedArea, simplify, type Point, type Rect } from "./geometry.ts";
 import { hatch } from "./hatch.ts";
 
-export type DrawStyle = "sketch" | "hatch" | "paint";
-
-export { ADAPTIVE_INK, type BoardTheme, type ColorMode } from "./color.ts";
+export { ADAPTIVE_INK, WHITE_PAPER, type BoardTheme } from "./color.ts";
 
 export type Stroke = { points: Point[]; color: string; width: number; opacity: number; dash: Dash };
 
@@ -29,20 +29,34 @@ export type Label = {
 };
 
 export type PlanOptions = {
-    style: DrawStyle;
-    colorMode: ColorMode;
     /** The board's theme when the drawing starts: pens are picked to read on it. */
     theme: BoardTheme;
     /** The drawing's area on the board: strokes stay inside it. */
     frame: Rect;
+    /** The colour of what the picture is drawn on, as `surfaceOf` found it. */
+    surface: string;
 };
 
 export type Plan = { strokes: Stroke[]; labels: Label[] };
 
 /** Paint fainter than this isn't worth a stroke. */
 const MIN_ALPHA = 0.06;
-/** A pale fill covering this much of the drawing is its backdrop, not content. */
-const BACKGROUND_COVER = 0.5;
+/**
+ * What the picture is drawn on, not something drawn: any fill covering
+ * `any` of the drawing, or a plain light one (paper, a page, a whiteboard)
+ * covering `paper` of it, such as a sheet photographed on a desk. Its fill
+ * is left out, and later shapes are judged against it. Its edge is drawn
+ * unless it covers `edgeless` of the drawing, where its edge is the frame.
+ */
+const SURFACE = { any: 0.4, paper: 0.12, edgeless: 0.9 } as const;
+/** Colour differences from the surface (see `difference`): below `unseen` paint doesn't show, below `tint` a fill is a pale wash. */
+const CONTRAST = { unseen: 0.04, tint: 0.2 } as const;
+/**
+ * Marks drawn solid, in reference pixels: anything thinner than `thickness`
+ * (twice its area over its perimeter, which is the width of a long thin
+ * shape) or smaller than `area`. Writing, walls, arrowheads and dots.
+ */
+const SOLID = { thickness: 20, area: 500 } as const;
 /**
  * Hatching a big region at full strength buries what is drawn over it, so
  * regions larger than this share of the drawing are hatched sparser and lighter.
@@ -57,11 +71,10 @@ const LARGE_REGION = { share: 0.15, spacing: 1.5, opacity: 0.6 } as const;
  */
 const PEN = {
     outline: 1.4,
-    sketchOutline: 1.7,
     hatchWidth: 1.1,
     hatchSpacing: 5,
-    paintWidth: 3.8,
-    paintSpacing: 3.3,
+    /** The widest stroke that fills a solid mark; wider marks take several, overlapping by half. */
+    solidWidth: 3.5,
     /** Curves may stray this far when simplified. */
     simplify: 0.3,
 } as const;
@@ -103,32 +116,10 @@ const lineWidth = (boardWidth: number, frame: Rect): number => {
     return clamp(LINE.normal * (reference / LINE.normal) ** LINE.squeeze, LINE.min, LINE.max) * penUnit(frame);
 };
 
-/** Board width for the edge of a region this big, drawn with a pen `pen` reference pixels wide. */
-const outlineWidth = (bounds: Rect, pen: number, frame: Rect): number => {
+/** Board width for the edge of a region this big. */
+const outlineWidth = (bounds: Rect, frame: Rect): number => {
     const size = Math.hypot(bounds.width, bounds.height) / pictureUnit(frame);
-    return pen * clamp((size / OUTLINE_WEIGHT.size) ** OUTLINE_WEIGHT.growth, OUTLINE_WEIGHT.min, OUTLINE_WEIGHT.max) * penUnit(frame);
-};
-
-/** Lightness (0..1, luma) and spread between channels (0..255, how far from grey). */
-const tone = (hex: string): { lightness: number; spread: number } | null => {
-    const c = parseColor(hex);
-    if (!c) return null;
-    return {
-        lightness: (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) / 255,
-        spread: Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b),
-    };
-};
-
-/** White paper: dropped in every style. */
-const isPaper = (hex: string) => {
-    const t = tone(hex);
-    return t !== null && t.spread <= 24 && t.lightness >= 0.93;
-};
-
-/** A pale, nearly grey backdrop: dropped where only lines and hatching are drawn. */
-const isPaleBackdrop = (hex: string) => {
-    const t = tone(hex);
-    return t !== null && t.spread <= 40 && t.lightness >= 0.85;
+    return PEN.outline * clamp((size / OUTLINE_WEIGHT.size) ** OUTLINE_WEIGHT.growth, OUTLINE_WEIGHT.min, OUTLINE_WEIGHT.max) * penUnit(frame);
 };
 
 /** A small, stable per-shape wobble, so hatching doesn't look machine-made. */
@@ -140,13 +131,56 @@ const jitter = (index: number, spread: number): number => {
 const polylineArea = (rings: readonly (readonly Point[])[]): number =>
     Math.abs(rings.reduce((s, r) => s + signedArea(r), 0));
 
+const perimeter = (rings: readonly (readonly Point[])[]): number =>
+    rings.reduce((sum, ring) => sum + ring.reduce((s, p, i) => s + Math.hypot(p[0] - ring[(i + 1) % ring.length][0], p[1] - ring[(i + 1) % ring.length][1]), 0), 0);
+
+/** The direction a shape is longest in, in degrees, from the spread of its outline. */
+const longAxis = (rings: readonly (readonly Point[])[]): number => {
+    let [w, sx, sy, sxx, syy, sxy] = [0, 0, 0, 0, 0, 0];
+    for (const ring of rings) {
+        for (let i = 0; i < ring.length; i++) {
+            const [a, b] = [ring[i], ring[(i + 1) % ring.length]];
+            const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+            const [x, y] = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+            w += length;
+            sx += length * x;
+            sy += length * y;
+            sxx += length * x * x;
+            syy += length * y * y;
+            sxy += length * x * y;
+        }
+    }
+    if (w === 0) return 0;
+    const [mx, my] = [sx / w, sy / w];
+    return (0.5 * Math.atan2(2 * (sxy / w - mx * my), sxx / w - mx * mx - (syy / w - my * my)) * 180) / Math.PI;
+};
+
+/** The shape's rings inside the drawing, and the share of the drawing its fill covers. */
+const fillArea = (shape: ShapePrimitive, frame: Rect) => {
+    const rings = shape.outline.map((p) => clipPolygon(p.points, frame)).filter((r) => r.length >= 3);
+    return { rings, share: polylineArea(rings) / (frame.width * frame.height) };
+};
+
+/** Fills at least this opaque hide what is under them, so they set the colour later shapes are judged against. */
+const OPAQUE = 0.5;
+
+/** Big fills, even see-through ones (a texture, a shadow over the page), are part of the surface. */
+const isSurface = (fill: Paint, share: number, under: string) =>
+    share >= SURFACE.any || (share >= SURFACE.paper && fill.alpha >= OPAQUE && isPaperOn(fill.color, under));
+
+/** The surface a primitive lays down on `under`, if it is one (see SURFACE). Later shapes sit on the latest surface. */
+export const surfaceOf = (primitive: Primitive, frame: Rect, under: string): string | null => {
+    if (primitive.kind !== "shape" || !primitive.fill || primitive.fill.alpha < OPAQUE) return null;
+    return isSurface(primitive.fill, fillArea(primitive, frame).share, under) ? primitive.fill.color : null;
+};
+
 /** Corners of a spline stroke round off to about this share of its width. */
 const CORNER = 0.5;
 
 const strokeFrom = (points: Point[], paint: Paint, width: number, dash: Dash, options: PlanOptions, fade = 1): Stroke => {
-    const pen = penFor(paint.color, options.colorMode, options.theme);
+    const pen = penFor(paint.color, options.theme, options.surface);
     return {
-        points: process.env.NOPIN ? points : forSpline(points, Math.max(0.25, width * CORNER)),
+        points: forSpline(points, Math.max(0.25, width * CORNER)),
         color: pen.color,
         width,
         opacity: Math.min(1, paint.alpha) * pen.alpha * fade,
@@ -155,34 +189,60 @@ const strokeFrom = (points: Point[], paint: Paint, width: number, dash: Dash, op
 };
 
 const planShape = (shape: ShapePrimitive, index: number, options: PlanOptions): Stroke[] => {
-    const { frame, style, colorMode, theme } = options;
+    const { frame, surface } = options;
     const u = penUnit(frame);
+    const picture = pictureUnit(frame);
     const strokes: Stroke[] = [];
-    const rings = shape.outline.map((p) => clipPolygon(p.points, frame)).filter((r) => r.length >= 3);
+    const { rings, share } = fillArea(shape, frame);
     const bounds = boundsOf(rings.flat());
+    const stroke =
+        shape.stroke && shape.stroke.paint.alpha >= MIN_ALPHA && difference(shape.stroke.paint.color, surface) >= CONTRAST.unseen
+            ? shape.stroke
+            : null;
     const fill = shape.fill && shape.fill.alpha >= MIN_ALPHA ? shape.fill : null;
-    const frameArea = frame.width * frame.height;
-    const area = fill ? polylineArea(rings) : 0;
-    const share = area / frameArea;
-    // The picture's paper, and regions the board already shows (a black sky
-    // on a dark board), need no strokes. A drawing's dark regions are its
-    // ink unless they are its backdrop, so they are drawn at any size.
-    const boardLike = fill !== null && passesForBoard(fill.color, theme);
-    const backdrop =
-        fill !== null &&
-        ((share >= BACKGROUND_COVER &&
-            (isPaper(fill.color) || boardLike || (style !== "paint" && isPaleBackdrop(fill.color)))) ||
-            (colorMode === "true" && share >= LARGE_REGION.share && boardLike));
-    const stroke = shape.stroke && shape.stroke.paint.alpha >= MIN_ALPHA ? shape.stroke : null;
+    // A see-through fill is judged by how it looks over the surface.
+    const contrast = fill ? difference(over(fill.color, fill.alpha, surface), surface) : 0;
 
-    if (fill && !backdrop && bounds && Math.max(bounds.width, bounds.height) >= 0.5 * u) {
-        if (style !== "sketch") {
-            const paint = style === "paint";
-            const large = !paint && share >= LARGE_REGION.share;
-            const width = (paint ? PEN.paintWidth : PEN.hatchWidth) * u;
-            const spacing = (paint ? PEN.paintSpacing : PEN.hatchSpacing) * u * (large ? LARGE_REGION.spacing : 1);
+    if (fill && bounds && contrast >= CONTRAST.unseen && Math.max(bounds.width, bounds.height) >= 0.5 * u) {
+        const outline = (width: number) => {
+            // A stroke of the shape's own draws its edge instead.
+            if (stroke) return;
+            for (const ring of rings) {
+                const points = simplify([...ring, ring[0]], PEN.simplify * u);
+                if (points.length >= 2) strokes.push(strokeFrom(points, fill, width, "solid", options));
+            }
+        };
+        const area = polylineArea(rings);
+        const thickness = (2 * area) / Math.max(perimeter(rings), 1e-9);
+        if (isSurface(fill, share, surface)) {
+            // Paper or a board: only its edge, where that isn't the frame.
+            if (share < SURFACE.edgeless) outline(outlineWidth(bounds, frame));
+        } else if (contrast < CONTRAST.tint) {
+            // A pale wash: a room's floor, a box behind a label. Its edge is enough.
+            outline(outlineWidth(bounds, frame));
+        } else if (thickness / picture <= SOLID.thickness || area / (picture * picture) <= SOLID.area) {
+            // Writing, a wall, an arrowhead: filled in, with strokes along its length.
+            const width = Math.min(thickness, PEN.solidWidth * u);
+            const edge = clamp(thickness / 4, 0.5 * u, PEN.outline * u);
+            if (thickness > edge) {
+                const chains = hatch(rings, {
+                    angle: longAxis(rings),
+                    spacing: width / 2,
+                    inset: width / 2,
+                    fillRule: shape.fillRule,
+                    maxJump: width * 2,
+                });
+                for (const chain of chains) strokes.push(strokeFrom(chain, fill, width, "solid", options));
+            }
+            outline(edge);
+        } else {
+            // A larger area in a strong colour: hatched, lighter and sparser when big.
+            if (process.env.DEBUG) console.log("hatch", fill.color, fill.alpha.toFixed(2), "share", share.toFixed(3), "contrast", contrast.toFixed(3), "surface", surface, "thick", (thickness / picture).toFixed(1));
+            const large = share >= LARGE_REGION.share;
+            const width = PEN.hatchWidth * u;
+            const spacing = PEN.hatchSpacing * u * (large ? LARGE_REGION.spacing : 1);
             const chains = hatch(rings, {
-                angle: 45 + jitter(index, paint ? 8 : 14),
+                angle: 45 + jitter(index, 14),
                 spacing,
                 inset: width / 2,
                 fillRule: shape.fillRule,
@@ -190,14 +250,7 @@ const planShape = (shape: ShapePrimitive, index: number, options: PlanOptions): 
             });
             const fade = large ? LARGE_REGION.opacity : 1;
             for (const chain of chains) strokes.push(strokeFrom(chain, fill, width, "solid", options, fade));
-        }
-        // The region's edge, in its own colour, unless a stroke will draw it anyway.
-        if (!stroke || style !== "sketch") {
-            const width = outlineWidth(bounds, style === "sketch" ? PEN.sketchOutline : PEN.outline, frame);
-            for (const ring of rings) {
-                const points = simplify([...ring, ring[0]], PEN.simplify * u);
-                if (points.length >= 2) strokes.push(strokeFrom(points, fill, width, "solid", options));
-            }
+            outline(outlineWidth(bounds, frame));
         }
     }
 
@@ -233,18 +286,22 @@ export const textWidth = (text: string, fontSize: number): number =>
         return sum + (wide ? 1 : 0.62) * fontSize;
     }, 0);
 
-const penOf = (paint: Paint, mode: ColorMode, theme: BoardTheme) => {
-    const pen = penFor(paint.color, mode, theme);
+const penOf = (paint: Paint, options: PlanOptions) => {
+    const pen = penFor(paint.color, options.theme, options.surface);
     return { color: pen.color, opacity: Math.min(1, paint.alpha) * pen.alpha };
 };
 
 /** Text sits at its baseline in SVG; on the board, at its box's top-left. */
 const planText = (p: Extract<Primitive, { kind: "text" }>, options: PlanOptions): Label[] => {
-    const { frame, colorMode, theme } = options;
+    const { frame } = options;
     if (p.paint.alpha < MIN_ALPHA || p.fontSize < 2) return [];
     const width = Math.max(p.fontSize, textWidth(p.text, p.fontSize));
-    const left = p.anchor === "middle" ? p.x - width / 2 : p.anchor === "end" ? p.x - width : p.x;
-    const top = p.y - p.fontSize * 0.9;
+    // Board text can't turn, so turned text becomes level text centred where it was.
+    const along = p.anchor === "middle" ? 0 : p.anchor === "end" ? -width / 2 : width / 2;
+    const [dx, dy] = [Math.cos(p.angle), Math.sin(p.angle)];
+    const middle = [p.x + dx * along + dy * p.fontSize * 0.35, p.y + dy * along - dx * p.fontSize * 0.35];
+    const left = middle[0] - width / 2;
+    const top = middle[1] - p.fontSize * 0.55;
     // Text outside the drawing is dropped rather than drawn over its neighbours.
     const cx = left + width / 2;
     const cy = top + p.fontSize / 2;
@@ -256,8 +313,8 @@ const planText = (p: Extract<Primitive, { kind: "text" }>, options: PlanOptions)
             width,
             text: p.text,
             fontSize: p.fontSize,
-            ...penOf(p.paint, colorMode, theme),
-            align: p.anchor === "middle" ? "center" : p.anchor === "end" ? "right" : "left",
+            ...penOf(p.paint, options),
+            align: Math.abs(p.angle) > 0.05 || p.anchor === "middle" ? "center" : p.anchor === "end" ? "right" : "left",
         },
     ];
 };

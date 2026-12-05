@@ -1,9 +1,9 @@
 import { describe, expect, it } from "@jest/globals";
 import { clipPolygon, clipPolyline, forSpline, simplify, type Point } from "./geometry.ts";
 import { hatch } from "./hatch.ts";
-import { ADAPTIVE_INK, legible, passesForBoard, penFor } from "./color.ts";
-import { penUnit, planPrimitive } from "./plan.ts";
-import { createSketcher, pictureArea } from "./sketcher.ts";
+import { ADAPTIVE_INK, legible, penFor } from "./color.ts";
+import { penUnit, planPrimitive, surfaceOf, type PlanOptions } from "./plan.ts";
+import { createSketcher, pictureArea, resumePoint } from "./sketcher.ts";
 
 const square = (x: number, y: number, size: number): Point[] => [
     [x, y],
@@ -13,6 +13,8 @@ const square = (x: number, y: number, size: number): Point[] => [
 ];
 
 const FRAME = { x: 0, y: 0, width: 600, height: 600 };
+/** Planning on white paper. */
+const ON_PAPER = (theme: "light" | "dark" = "light"): PlanOptions => ({ theme, frame: FRAME, surface: "#ffffff" });
 
 describe("geometry", () => {
     it("clips polygons and polylines to a rect", () => {
@@ -175,7 +177,7 @@ describe("pen sizes", () => {
     it("squeeze the picture's own line widths toward a normal pen", () => {
         const widthOf = (svgWidth: number) => {
             const line = { kind: "shape" as const, outline: [{ points: [[0, 300], [600, 300]] as Point[], closed: false }], fill: null, fillRule: "nonzero" as const, stroke: { paint: { color: "#c00", alpha: 1 }, width: svgWidth, dash: "solid" as const } };
-            return planPrimitive(line, 0, { style: "sketch", colorMode: "true", theme: "light", frame: FRAME }).strokes[0].width;
+            return planPrimitive(line, 0, ON_PAPER()).strokes[0].width;
         };
         expect(widthOf(0.2)).toBeCloseTo(0.8); // a hairline still shows
         expect(widthOf(1.4)).toBeCloseTo(1.4); // a normal line stays as it is
@@ -193,48 +195,64 @@ describe("plan", () => {
         stroke: stroke ? { paint: { color: stroke, alpha: 1 }, width: 2, dash: "solid" as const } : null,
     });
 
-    it("draws only outlines as a sketch, and adds fill strokes otherwise", () => {
-        const s = shape("#cc0000", square(100, 100, 100));
-        const sketch = planPrimitive(s, 0, { style: "sketch", colorMode: "true", theme: "light", frame: FRAME }).strokes;
-        const hatched = planPrimitive(s, 0, { style: "hatch", colorMode: "true", theme: "light", frame: FRAME }).strokes;
-        const painted = planPrimitive(s, 0, { style: "paint", colorMode: "true", theme: "light", frame: FRAME }).strokes;
-        expect(sketch).toHaveLength(1);
-        expect(hatched.length).toBeGreaterThan(1);
-        // Ink laid down: each stroke's length times its width.
-        const ink = (strokes: typeof painted) =>
-            strokes.reduce((n, st) => n + st.width * st.points.slice(1).reduce((d, p, i) => d + Math.hypot(p[0] - st.points[i][0], p[1] - st.points[i][1]), 0), 0);
-        expect(ink(painted)).toBeGreaterThan(2 * ink(hatched));
-        expect(painted.every((st) => st.color === "#cc0000")).toBe(true);
+    /** Ink laid down: each stroke's length times its width. */
+    const ink = (strokes: { points: Point[]; width: number }[]) =>
+        strokes.reduce((n, st) => n + st.width * st.points.slice(1).reduce((d, p, i) => d + Math.hypot(p[0] - st.points[i][0], p[1] - st.points[i][1]), 0), 0);
+
+    it("fills writing and walls solid, along their length", () => {
+        // A wall 8 across and 300 long, and a pen stroke 3 across.
+        const wall = shape("#202020", [[100, 100], [400, 100], [400, 108], [100, 108]]);
+        const strokes = planPrimitive(wall, 0, ON_PAPER()).strokes;
+        expect(ink(strokes)).toBeGreaterThan(300 * 8);
+        // A few strokes along the wall, not hundreds across it.
+        expect(strokes.length).toBeLessThan(8);
+        expect(strokes.every((st) => st.color === ADAPTIVE_INK && st.opacity > 0.9)).toBe(true);
+        const pen = shape("#1a3cc0", [[100, 300], [300, 340], [300, 343], [100, 303]]);
+        expect(ink(planPrimitive(pen, 0, ON_PAPER()).strokes)).toBeGreaterThan(200 * 3);
     });
 
-    it("skips white paper behind the drawing", () => {
-        const paper = shape("#ffffff", square(0, 0, 600));
-        expect(planPrimitive(paper, 0, { style: "paint", colorMode: "true", theme: "dark", frame: FRAME }).strokes).toEqual([]);
+    it("gives a pale wash only its edge, and hatches a strong colour", () => {
+        const washed = planPrimitive(shape("#dbe9f7", square(100, 100, 200)), 0, ON_PAPER()).strokes;
+        expect(washed).toHaveLength(1);
+        const strong = planPrimitive(shape("#cc0000", square(100, 100, 200)), 0, ON_PAPER()).strokes;
+        expect(ink(strong)).toBeGreaterThan(4 * ink(washed));
+        expect(strong.every((st) => st.color === "#cc0000")).toBe(true);
+        // A box with a stroke of its own needs no second edge.
+        expect(planPrimitive(shape("#dbe9f7", square(100, 100, 200), "#000000"), 0, ON_PAPER()).strokes).toHaveLength(1);
     });
 
-    it("draws a drawing's black and grey in theme ink, at any size", () => {
-        const wedge = shape("#050504", [
-            [300, 300],
-            [320, 300],
-            [330, 420],
-            [290, 420],
-        ]);
-        const region = shape("#101010", square(0, 0, 300), "#000000");
-        for (const s of [wedge, region]) {
-            const strokes = planPrimitive(s, 0, { style: "hatch", colorMode: "ink", theme: "dark", frame: FRAME }).strokes;
-            expect(strokes.length).toBeGreaterThan(1);
-            expect(strokes.every((st) => st.color === ADAPTIVE_INK && st.opacity > 0.5)).toBe(true);
+    it("leaves out the paper, the board or the page the picture is drawn on", () => {
+        for (const color of ["#ffffff", "#d8dadc", "#1f3a2c", "#020204"]) {
+            const surface = shape(color, square(0, 0, 600));
+            expect(planPrimitive(surface, 0, ON_PAPER("dark")).strokes).toEqual([]);
+            expect(surfaceOf(surface, FRAME, "#ffffff")).toBe(color);
         }
+        // A sheet photographed on a desk: only its edge, and what follows sits on it.
+        const sheet = shape("#efe9dc", square(150, 100, 300));
+        expect(planPrimitive(sheet, 0, { theme: "dark", frame: FRAME, surface: "#4a3b2c" }).strokes).toHaveLength(1);
+        expect(surfaceOf(sheet, FRAME, "#4a3b2c")).toBe("#efe9dc");
+        // A tinted panel on a page is darker than the page, so it is not paper.
+        expect(surfaceOf(shape("#e6b8af", square(150, 100, 300)), FRAME, "#ffffff")).toBeNull();
+        // Paint the colour of the surface doesn't show, so it isn't drawn.
+        expect(planPrimitive(shape("#fdfdfd", square(100, 100, 50)), 0, ON_PAPER()).strokes).toEqual([]);
+    });
+
+    it("draws black and grey in theme ink, as strong as they stand out from the surface", () => {
+        expect(penFor("#000000", "dark").color).toBe(ADAPTIVE_INK);
+        expect(penFor("#000000", "dark").alpha).toBe(1);
         // A grey is ink at part strength, so it stays lighter than black in either theme.
-        const grey = penFor("#999999", "ink", "dark");
+        const grey = penFor("#999999", "dark");
         expect(grey.color).toBe(ADAPTIVE_INK);
         expect(grey.alpha).toBeGreaterThan(0.3);
         expect(grey.alpha).toBeLessThan(0.6);
+        // White chalk on a blackboard is full ink too, and so is dark ink on brown silk.
+        expect(penFor("#f4f4f0", "dark", "#2b2f2c").alpha).toBe(1);
+        expect(penFor("#2a2622", "light", "#8a7a63").alpha).toBeGreaterThan(0.6);
     });
 
     it("lifts dark colours on a dark board and deepens pale ones on a light board", () => {
         const lightness = (hex: string) => parseInt(hex.slice(1, 3), 16) + parseInt(hex.slice(3, 5), 16) + parseInt(hex.slice(5, 7), 16);
-        expect(penFor("#111111", "true", "dark").color).not.toBe("#111111");
+        expect(penFor("#000060", "dark").color).not.toBe("#000060");
         expect(lightness(legible("#111111", "dark"))).toBeGreaterThan(3 * 85);
         expect(lightness(legible("#ffffaa", "light"))).toBeLessThan(lightness("#ffffaa"));
         // Colours that already read are left alone, and shades keep their order.
@@ -246,15 +264,14 @@ describe("plan", () => {
         expect(parseInt(navy.slice(5, 7), 16)).toBeGreaterThan(parseInt(navy.slice(1, 3), 16));
     });
 
-    it("skips what the board already shows", () => {
-        expect(passesForBoard("#000000", "dark")).toBe(true);
-        expect(passesForBoard("#000000", "light")).toBe(false);
-        expect(passesForBoard("#000060", "dark")).toBe(false);
-        const space = shape("#020204", square(0, 0, 600));
-        expect(planPrimitive(space, 0, { style: "hatch", colorMode: "ink", theme: "dark", frame: FRAME }).strokes).toEqual([]);
-        expect(planPrimitive(space, 0, { style: "hatch", colorMode: "ink", theme: "light", frame: FRAME }).strokes.length).toBeGreaterThan(0);
-        const sky = shape("#0a0a0a", square(0, 0, 300));
-        expect(planPrimitive(sky, 0, { style: "paint", colorMode: "true", theme: "dark", frame: FRAME }).strokes).toEqual([]);
+    it("lays turned text level, centred where it was", () => {
+        const text = (angle: number) => ({ kind: "text" as const, x: 300, y: 300, text: "1050", fontSize: 10, paint: { color: "#000", alpha: 1 }, anchor: "start" as const, bold: false, angle });
+        const [label] = planPrimitive(text(-Math.PI / 2), 0, ON_PAPER()).labels;
+        // Running up from (300, 300), its middle is about (296.5, 288).
+        expect(label.x + label.width / 2).toBeCloseTo(296.5, 0);
+        expect(label.y + 5.5).toBeCloseTo(300 - 12.4, 0);
+        expect(label.align).toBe("center");
+        expect(planPrimitive(text(0), 0, ON_PAPER()).labels[0]).toMatchObject({ x: 300, y: 291, align: "left" });
     });
 });
 
@@ -262,7 +279,7 @@ describe("sketcher", () => {
     const SVG = `<svg viewBox="0 0 200 100"><rect x="10" y="10" width="80" height="80" fill="#3366cc" stroke="#000"/><circle cx="150" cy="50" r="30" fill="orange"/><text x="100" y="95" text-anchor="middle" font-size="8">Hi</text></svg>`;
 
     it("draws the same strokes however the text is streamed", () => {
-        const options = { frame: FRAME, style: "hatch" as const, colorMode: "ink" as const, theme: "dark" as const };
+        const options = { frame: FRAME, theme: "dark" as const };
         const whole = createSketcher(options).feed(SVG);
         const sketcher = createSketcher(options);
         const parts = [...SVG].map((ch) => sketcher.feed(ch));
@@ -272,7 +289,7 @@ describe("sketcher", () => {
     });
 
     it("fits the canvas inside the frame, centred", () => {
-        const sketcher = createSketcher({ frame: FRAME, style: "sketch", colorMode: "true", theme: "light" });
+        const sketcher = createSketcher({ frame: FRAME, theme: "light" });
         sketcher.feed(SVG.slice(0, 40));
         expect(sketcher.drawing()).toEqual({ x: 0, y: 150, width: 600, height: 300 });
         const { labels } = sketcher.feed(SVG.slice(40));
@@ -282,7 +299,7 @@ describe("sketcher", () => {
 
     it("finds the picture inside a square canvas drawn around its grey bars", () => {
         const frame = { x: 0, y: 0, width: 300, height: 200 };
-        const sketcher = createSketcher({ frame, style: "sketch", colorMode: "true", theme: "light" });
+        const sketcher = createSketcher({ frame, theme: "light" });
         // A 3:2 picture centred in 2048²: rows 341⅓ to 1706⅔ hold the picture.
         const { strokes } = sketcher.feed(
             `<svg viewBox="0 0 2048 2048"><rect x="0" y="341.33" width="2048" height="1365.33" fill="none" stroke="#c00"/></svg>`
@@ -299,8 +316,21 @@ describe("sketcher", () => {
     });
 
     it("notices the model repeating itself", () => {
-        const sketcher = createSketcher({ frame: FRAME, style: "sketch", colorMode: "true", theme: "light" });
+        const sketcher = createSketcher({ frame: FRAME, theme: "light" });
         sketcher.feed(`<svg viewBox="0 0 10 10">` + `<path d="M1 1L5 5" stroke="red"/>`.repeat(12));
         expect(sketcher.repeating()).toBe(true);
+        expect(sketcher.repeated()).toBe(`<path d="M1 1L5 5" stroke="red"/>`);
+    });
+
+    it("picks up after a loop with one copy kept, and the picture's own copies too", () => {
+        const box = `<path d="M0 0H9V9Z" stroke="#333"/>`;
+        const star = `<path d="M5 0 9 9 0 3Z" stroke="green"/>`;
+        // Two boxes the picture has, a star, then the star over and over.
+        const svg = `<svg>\n  ${box}\n  <text x="1" y="2">hi</text>\n  ${box}\n  ${star}\n` + `  ${star}\n`.repeat(9) + `  <pa`;
+        const cut = resumePoint(svg, star)!;
+        expect(svg.slice(0, cut).split(star)).toHaveLength(2);
+        expect(svg.slice(0, cut).split(box)).toHaveLength(3);
+        expect(svg.slice(cut).startsWith(star)).toBe(true);
+        expect(resumePoint(`<svg>${box}`, box)).toBeNull();
     });
 });

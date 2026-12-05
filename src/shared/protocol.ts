@@ -69,10 +69,7 @@ export const TRANSFORMERS = {
     sha256: "8b5a3171f8876bab2b1820a7d65eb87628e3d30bb5ea85b9dd398e76eb34decb",
 } as const;
 
-export type DrawStyle = "sketch" | "hatch" | "paint";
-export const DRAW_STYLES: readonly DrawStyle[] = ["sketch", "hatch", "paint"];
-
-/** What the picture is: drawings get theme-aware ink, photos their true colours. */
+/** What the picture is: the model writes drawings more strictly than photos. */
 export type PictureKind = "auto" | "drawing" | "photo";
 
 export type Crop = { topLeft: [number, number]; bottomRight: [number, number] };
@@ -117,7 +114,6 @@ export type RunPhase = "reading" | "drawing" | "done" | "stopped" | "failed";
 export type RunInfo = {
     id: string;
     phase: RunPhase;
-    style: DrawStyle;
     /** SVG elements drawn so far, and the board elements they became. */
     shapes: number;
     elements: number;
@@ -141,6 +137,10 @@ export type DriverToWebview =
           image: Blob;
           crop: Crop | null;
           kind: PictureKind;
+          /** SVG the model already wrote, to carry on from rather than start over. */
+          prefix: string;
+          /** 0 for a fresh start; each retry after a loop samples more freely. */
+          attempt: number;
       }
     | { type: "stop"; runId: string }
     /** Deletes the downloaded model from this device. */
@@ -152,12 +152,9 @@ export type DriverToWebview =
     | { type: "setup"; needed: boolean }
     | { type: "selection"; selection: SelectionInfo }
     | { type: "run"; run: RunInfo | null }
-    | { type: "notice"; text: string; tone: Tone }
-    | { type: "settings"; style: DrawStyle };
+    | { type: "notice"; text: string; tone: Tone };
 
 const record = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-
-const drawStyle = g.oneOf(DRAW_STYLES);
 
 export const webviewToDriver = g.union(
     g.object({ type: g.literal("ready") }),
@@ -177,10 +174,9 @@ export const webviewToDriver = g.union(
     // panel
     /** The user agreed to the one-time download. */
     g.object({ type: g.literal("download") }),
-    g.object({ type: g.literal("draw"), style: drawStyle }),
+    g.object({ type: g.literal("draw") }),
     g.object({ type: g.literal("stop-run") }),
     g.object({ type: g.literal("remove-run") }),
-    g.object({ type: g.literal("settings-changed"), style: drawStyle }),
     g.object({ type: g.literal("forget-model") })
 );
 export type WebviewToDriver = g.Infer<typeof webviewToDriver>;

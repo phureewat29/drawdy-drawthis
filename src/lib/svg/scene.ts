@@ -57,6 +57,8 @@ export type TextPrimitive = {
     paint: Paint;
     anchor: "start" | "middle" | "end";
     bold: boolean;
+    /** Which way the baseline runs, in radians clockwise from level (the board's y points down). */
+    angle: number;
 };
 
 export type Primitive = ShapePrimitive | TextPrimitive;
@@ -282,6 +284,7 @@ export const createSceneReader = (ctx: SceneContext) => {
                 paint,
                 anchor: style.textAnchor,
                 bold: style.fontWeight >= 600,
+                angle: Math.atan2(m[1], m[0]),
             },
         ];
     };

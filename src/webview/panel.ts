@@ -1,4 +1,4 @@
-import type { DrawStyle, DriverToWebview, EngineState, RunInfo, SelectionInfo, Tone, WebviewToDriver } from "../shared/protocol.ts";
+import type { DriverToWebview, EngineState, RunInfo, SelectionInfo, Tone, WebviewToDriver } from "../shared/protocol.ts";
 
 export type PanelEvent = { type: "engine"; state: EngineState } | { type: "driver"; message: DriverToWebview };
 
@@ -12,8 +12,8 @@ export type PanelDeps = {
 export type Panel = { dispatch: (event: PanelEvent) => void };
 
 /**
- * The Draw This! panel: the one-time download, then a style and a Draw button,
- * with one line saying how the drawing is going. It renders from its state
+ * The Draw This! panel: the one-time download, then a Draw button, with one
+ * line saying how the drawing is going. It renders from its state
  * after every event.
  *
  * Self-contained by design: the driver serializes this function into the
@@ -23,11 +23,6 @@ export type Panel = { dispatch: (event: PanelEvent) => void };
 export const createPanel = ({ post, document, downloadBytes }: PanelDeps): Panel => {
     const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
-    const STYLE_TITLES: Record<DrawStyle, string> = {
-        sketch: "Outlines only, like a pencil sketch",
-        hatch: "Outlines, with hatching to fill the shapes",
-        paint: "Dense strokes that fill every shape with its colour",
-    };
     const NOTICE_MS = 8000;
     const FORGET_CONFIRM_MS = 4000;
 
@@ -36,7 +31,6 @@ export const createPanel = ({ post, document, downloadBytes }: PanelDeps): Panel
         setupNeeded: null as boolean | null,
         selection: { kind: "none" } as SelectionInfo,
         run: null as RunInfo | null,
-        style: "hatch" as DrawStyle,
         notice: null as { text: string; tone: Tone } | null,
         confirmForget: false,
     };
@@ -83,12 +77,6 @@ export const createPanel = ({ post, document, downloadBytes }: PanelDeps): Panel
     };
 
     const renderControls = () => {
-        document.querySelectorAll<HTMLButtonElement>(".seg button").forEach((b) => {
-            const on = b.dataset.value === s.style;
-            b.setAttribute("aria-checked", String(on));
-            b.tabIndex = on ? 0 : -1;
-            b.title = STYLE_TITLES[b.dataset.value as DrawStyle];
-        });
         const active = running();
         const none = s.selection.kind === "none";
         $("draw").hidden = active;
@@ -203,7 +191,7 @@ export const createPanel = ({ post, document, downloadBytes }: PanelDeps): Panel
     });
     $("draw").addEventListener("click", () => {
         s.notice = null;
-        post({ type: "draw", style: s.style });
+        post({ type: "draw" });
         render();
     });
     $("stop").addEventListener("click", () => post({ type: "stop-run" }));
@@ -224,28 +212,6 @@ export const createPanel = ({ post, document, downloadBytes }: PanelDeps): Panel
         render();
     });
 
-    const seg = document.querySelector<HTMLElement>(".seg")!;
-    const choose = (style: DrawStyle) => {
-        s.style = style;
-        post({ type: "settings-changed", style });
-        render();
-    };
-    seg.addEventListener("click", (event) => {
-        const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-value]");
-        if (button?.dataset.value) choose(button.dataset.value as DrawStyle);
-    });
-    // Arrow keys move through a radio group, as they should.
-    seg.addEventListener("keydown", (event) => {
-        const buttons = [...seg.querySelectorAll<HTMLButtonElement>("button[data-value]")];
-        const at = buttons.findIndex((b) => b.dataset.value === s.style);
-        const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
-        if (step === 0) return;
-        event.preventDefault();
-        const next = buttons[(at + step + buttons.length) % buttons.length];
-        choose(next.dataset.value as DrawStyle);
-        next.focus();
-    });
-
     const dispatch = (event: PanelEvent) => {
         if (event.type === "engine") {
             s.engine = event.state;
@@ -264,9 +230,6 @@ export const createPanel = ({ post, document, downloadBytes }: PanelDeps): Panel
                 break;
             case "notice":
                 showNotice(message.text, message.tone);
-                break;
-            case "settings":
-                s.style = message.style;
                 break;
             default:
                 return;

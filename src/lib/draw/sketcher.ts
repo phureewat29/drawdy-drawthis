@@ -9,22 +9,11 @@ import { createSceneReader } from "../svg/scene.ts";
 import { length } from "../svg/shapes.ts";
 import { fitViewBox, parseViewBox, type Matrix, type ViewBox } from "../svg/transform.ts";
 import type { Rect } from "./geometry.ts";
-import {
-    penUnit,
-    planPrimitive,
-    type BoardTheme,
-    type ColorMode,
-    type DrawStyle,
-    type Label,
-    type Plan,
-    type Stroke,
-} from "./plan.ts";
+import { penUnit, planPrimitive, surfaceOf, WHITE_PAPER, type BoardTheme, type Label, type Plan, type Stroke } from "./plan.ts";
 
 export type SketchOptions = {
     /** Where the drawing goes on the board; the SVG is fitted inside, centred. */
     frame: Rect;
-    style: DrawStyle;
-    colorMode: ColorMode;
     /** The board's theme: pens are picked to read on it. */
     theme: BoardTheme;
 };
@@ -37,6 +26,8 @@ export type Sketcher = {
     elements: () => number;
     /** Whether the model is writing the same elements over and over. */
     repeating: () => boolean;
+    /** The opening tag it keeps repeating, once `repeating`. */
+    repeated: () => string | null;
     /** Whether the SVG has ended. */
     finished: () => boolean;
 };
@@ -74,14 +65,33 @@ export const pictureArea = (canvas: ViewBox, aspect: number): ViewBox => {
     return { x: canvas.x + (canvas.width - width) / 2, y: canvas.y + (canvas.height - height) / 2, width, height };
 };
 
+/**
+ * Where to pick up after the model loops on `repeated` (an opening tag):
+ * just before the second copy in the run of copies at the end, so one copy
+ * stays and everything after it goes. The run is the copies spaced about as
+ * closely as the last two; earlier copies are the picture's own. Null when
+ * there is no run to cut.
+ */
+export const resumePoint = (svg: string, repeated: string): number | null => {
+    const at: number[] = [];
+    for (let i = svg.indexOf(repeated); i >= 0; i = svg.indexOf(repeated, i + 1)) at.push(i);
+    if (at.length < 2) return null;
+    const period = at[at.length - 1] - at[at.length - 2];
+    let first = at.length - 2;
+    while (first > 0 && at[first] - at[first - 1] <= 2 * period + 40) first--;
+    return at[first + 1];
+};
+
 export const createSketcher = (options: SketchOptions): Sketcher => {
     const { frame } = options;
     let rootMatrix: Matrix | null = null;
     let drawing: Rect | null = null;
     let reader: ReturnType<typeof createSceneReader> | null = null;
     let count = 0;
+    /** What the picture is drawn on so far: its paper until it paints a surface of its own. */
+    let surface = WHITE_PAPER;
     const recent: string[] = [];
-    let repeating = false;
+    let repeated: string | null = null;
 
     const stream = createSvgStream((root) => {
         const canvas = pictureArea(canvasOf(root), frame.width / frame.height);
@@ -107,12 +117,14 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
             recent.push(sig);
             if (recent.length > REPEAT_WINDOW) recent.shift();
             if (recent.filter((r) => r === sig).length >= REPEAT_LIMIT) {
-                repeating = true;
+                repeated = node.raw;
                 break;
             }
             const area = drawing;
             for (const primitive of reader.primitivesOf(node)) {
-                const plan = planPrimitive(primitive, count, { ...options, frame: area });
+                // A surface is drawn against the one beneath it; what follows sits on it.
+                const plan = planPrimitive(primitive, count, { theme: options.theme, frame: area, surface });
+                surface = surfaceOf(primitive, area, surface) ?? surface;
                 strokes.push(...plan.strokes);
                 labels.push(...plan.labels);
             }
@@ -125,7 +137,8 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
         feed,
         drawing: () => drawing,
         elements: () => count,
-        repeating: () => repeating,
+        repeating: () => repeated !== null,
+        repeated: () => repeated,
         finished: () => stream.finished(),
     };
 };

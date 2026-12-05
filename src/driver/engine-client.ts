@@ -10,7 +10,15 @@ export type GenerationHandlers = {
     onFailed: (message: string) => void;
 };
 
-export type GenerationRequest = { image: Blob; crop: Crop | null; kind: PictureKind };
+export type GenerationRequest = {
+    image: Blob;
+    crop: Crop | null;
+    kind: PictureKind;
+    /** SVG the model already wrote, to carry on from. */
+    prefix: string;
+    /** 0 for a fresh start; each retry after a loop samples more freely. */
+    attempt: number;
+};
 
 export type EngineClient = {
     state: () => EngineState;

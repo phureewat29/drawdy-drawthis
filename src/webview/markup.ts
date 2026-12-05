@@ -39,7 +39,7 @@ section { display: flex; flex-direction: column; gap: var(--dd-space-12, 12px); 
     border: 1px solid var(--dd-border-medium, #e5e5e5); background: var(--dd-control-surface, #fff);
 }
 .action:hover:not(:disabled) { background: var(--dd-interaction-hover, rgba(0,0,0,.05)); }
-.action:focus-visible, .seg button:focus-visible, .link:focus-visible { outline: 2px solid var(--dd-focus-ring, #6366f1); outline-offset: 2px; }
+.action:focus-visible, .link:focus-visible { outline: 2px solid var(--dd-focus-ring, #6366f1); outline-offset: 2px; }
 .action:disabled { opacity: .5; cursor: default; }
 .action.primary { background: var(--dd-accent, #6366f1); border-color: transparent; color: var(--dd-on-accent, #fff); }
 .action.primary:hover:not(:disabled) { background: var(--dd-accent-hover, #4f46e5); }
@@ -50,21 +50,6 @@ section { display: flex; flex-direction: column; gap: var(--dd-space-12, 12px); 
 }
 .link:hover { color: var(--dd-text-primary, #111); }
 .link.danger { color: var(--dd-status-danger, #ef4444); }
-
-.seg {
-    display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; padding: 2px;
-    border-radius: var(--dd-radius-md, 8px); background: var(--dd-surface-section, rgba(0,0,0,.05));
-}
-.seg button {
-    display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; min-width: 0;
-    border: 0; border-radius: var(--dd-radius-sm, 6px); background: transparent; cursor: pointer;
-    color: var(--dd-text-secondary, #666);
-}
-.seg button:hover { color: var(--dd-text-primary, #111); }
-.seg button[aria-checked="true"] {
-    background: var(--dd-surface-elevated, #fff); color: var(--dd-text-primary, #111); font-weight: 600;
-    box-shadow: 0 1px 2px rgba(0,0,0,.12);
-}
 
 .status { display: flex; flex-direction: column; gap: 6px; }
 .status-line { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
@@ -78,12 +63,6 @@ section { display: flex; flex-direction: column; gap: var(--dd-space-12, 12px); 
 footer { padding: 0 16px 14px; }
 `;
 
-const STYLES: [string, string, string][] = [
-    ["sketch", "Sketch", ICONS.sketch],
-    ["hatch", "Hatch", ICONS.hatch],
-    ["paint", "Paint", ICONS.paint],
-];
-
 export const panelBody = (appIcon: string) => `
 <main>
   <section id="boot" class="muted">Starting…</section>
@@ -96,8 +75,8 @@ export const panelBody = (appIcon: string) => `
 
   <section id="setup" class="intro" hidden>
     <div class="mark">${appIcon}</div>
-    <h2>Redraw any picture by hand</h2>
-    <p class="muted">Select a picture and watch it get redrawn beside it, stroke by stroke. It runs in your browser after a one-time download of <b id="setup-size">2.5 GB</b>.</p>
+    <h2>Redraw a photo by hand</h2>
+    <p class="muted">Select a photo of whiteboard notes, a sketch or a plan and watch it get redrawn beside it, stroke by stroke. It runs in your browser after a one-time download of <b id="setup-size">2.5 GB</b>.</p>
     <button id="download" class="action primary" type="button">${ICONS.download}<span id="download-label">Download</span></button>
     <div id="setup-progress" class="status" hidden>
       <div class="bar"><div></div></div>
@@ -107,10 +86,6 @@ export const panelBody = (appIcon: string) => `
   </section>
 
   <section id="work" hidden>
-    <div class="seg" role="radiogroup" aria-label="Style">${STYLES.map(
-        ([value, label, icon]) =>
-            `<button type="button" role="radio" aria-checked="false" data-value="${value}">${icon}<span>${label}</span></button>`
-    ).join("")}</div>
     <button id="draw" class="action primary" type="button">${ICONS.draw}<span id="draw-label">Draw it</span></button>
     <button id="stop" class="action" type="button" hidden>${ICONS.stop}<span>Stop</span></button>
     <div id="status" class="status" role="status" hidden>

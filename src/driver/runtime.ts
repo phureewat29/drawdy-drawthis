@@ -1,8 +1,6 @@
 import type { DriverModule, DriverSubscriptionEvent } from "@drawdy/driver-protocol";
 import { debounce, serial } from "../lib/fp.ts";
-import * as g from "../lib/guard.ts";
 import { appIcon } from "../shared/app-icon.ts";
-import { DRAW_STYLES, type DrawStyle } from "../shared/protocol.ts";
 import { createChannel } from "./channel.ts";
 import { createDdp, explain, protocolError } from "./ddp.ts";
 import { createEngineClient } from "./engine-client.ts";
@@ -26,9 +24,6 @@ const REGISTER_RETRIES_MS = [800, 2000, 4000, 8000, 15000];
 
 const UNREADABLE =
     "Draw This! can't read this board without permission. Turn it on in Extensions › Draw This! › Manage permissions.";
-
-const SETTINGS_KEY = "settings";
-const settingsRecord = g.object({ style: g.oneOf(DRAW_STYLES) });
 
 /** Runs `step`, reporting whether it worked; failures are logged, not thrown. */
 const attempt = (label: string, step: () => Promise<unknown>): Promise<boolean> =>
@@ -55,15 +50,6 @@ export const createRuntime = (args: Parameters<DriverModule["activate"]>[0]): Ru
         notify,
         theme: () => styling.theme,
     });
-
-    let settings: { style: DrawStyle } = { style: "hatch" };
-    let settingsLoaded = false;
-    const loadSettings = async () => {
-        if (settingsLoaded) return;
-        settingsLoaded = true;
-        const saved = g.parse(settingsRecord, await store.get(SETTINGS_KEY).catch(() => null));
-        if (saved) settings = { style: saved.style };
-    };
 
     let toldDenied = false;
     const unreadable = (err: unknown) => {
@@ -92,8 +78,6 @@ export const createRuntime = (args: Parameters<DriverModule["activate"]>[0]): Ru
 
     const openPanel = async () => {
         await channel.open();
-        await loadSettings();
-        channel.post({ type: "settings", ...settings });
         await watchSelection();
         setupDone ??= await setup.isDone();
         channel.post({ type: "setup", needed: !setupDone });
@@ -112,8 +96,8 @@ export const createRuntime = (args: Parameters<DriverModule["activate"]>[0]): Ru
     // Starting a drawing waits for the one before it to have started, so
     // two quick clicks can't both pass the "already drawing" check.
     const queue = serial();
-    /** Draws the selection; without a style, in the one the panel last used. */
-    const draw = (style?: DrawStyle) =>
+    /** Draws the selection beside it. */
+    const draw = () =>
         queue(() =>
             safely(async () => {
                 await openPanel();
@@ -121,7 +105,7 @@ export const createRuntime = (args: Parameters<DriverModule["activate"]>[0]): Ru
                     notify("Draw This! needs its one-time download first. Choose Download above.", "info");
                     return;
                 }
-                await runner.start(style ?? settings.style);
+                await runner.start();
             })
         );
 
@@ -130,7 +114,6 @@ export const createRuntime = (args: Parameters<DriverModule["activate"]>[0]): Ru
         switch (message.type) {
             case "ready":
                 if (setupDone !== null) channel.post({ type: "setup", needed: !setupDone });
-                channel.post({ type: "settings", ...settings });
                 channel.post({ type: "run", run: runner.current() });
                 return recountSelection();
             case "download":
@@ -142,14 +125,11 @@ export const createRuntime = (args: Parameters<DriverModule["activate"]>[0]): Ru
                 channel.post({ type: "setup", needed: false });
                 return void setup.markDone();
             case "draw":
-                return void draw(message.style);
+                return void draw();
             case "stop-run":
                 return runner.stop();
             case "remove-run":
                 return void runner.remove().catch(recover);
-            case "settings-changed":
-                settings = { style: message.style };
-                return void store.put(SETTINGS_KEY, settings).catch(() => undefined);
             case "forget-model":
                 return void safely(async () => {
                     runner.stop();

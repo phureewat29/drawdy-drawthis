@@ -1,20 +1,19 @@
 /**
- * Pen colours against the board. A drawing's greys and blacks become
- * Drawdy's adaptive ink, which the board renders dark on a light theme and
- * light on a dark one. Every other colour keeps its hue but moves away from
- * the board's background until it reads: dark pens get lighter on a dark
- * board, pale pens darker on a light one.
+ * Pen colours against the board. Greys and blacks become Drawdy's adaptive
+ * ink, which the board renders dark on a light theme and light on a dark
+ * one, at the strength they stand out from what the picture is drawn on:
+ * black marker on a whiteboard and white chalk on a blackboard both become
+ * full ink. Every other colour keeps its hue but moves away from the
+ * board's background until it reads: dark pens get lighter on a dark board,
+ * pale pens darker on a light one.
  */
 
 import { parseColor } from "../svg/color.ts";
 
 export type BoardTheme = "light" | "dark";
 
-/**
- * How colours meet the board: a drawing's greys and blacks follow the theme
- * like Drawdy's pencil does; a photo keeps its colours, made legible.
- */
-export type ColorMode = "ink" | "true";
+/** What a picture is drawn on when it shows no paper of its own. */
+export const WHITE_PAPER = "#ffffff";
 
 /** Drawdy's adaptive foreground: dark ink on a light board, light ink on a dark one. */
 export const ADAPTIVE_INK = "oklch(0.25 0.005 260)";
@@ -87,15 +86,10 @@ const labOf = (color: string): Lab | null => {
     return c ? oklab(c.r, c.g, c.b) : null;
 };
 
-const BOARD_LAB: Record<BoardTheme, Lab> = {
-    light: labOf(BOARD_COLOR.light)!,
-    dark: labOf(BOARD_COLOR.dark)!,
-};
-
 /** Below this OKLCH chroma a colour reads as grey. */
 const NEUTRAL_CHROMA = 0.035;
-/** Greys at least this light are the picture's paper, not ink. */
-const PAPER_LIGHTNESS = 0.95;
+/** Paper, a page or a whiteboard: at least this light (OKLab), no more colourful, and this much lighter than what it lies on. */
+const PAPER = { lightness: 0.78, chroma: 0.08, lift: 0.1 } as const;
 /** ADAPTIVE_INK's own sRGB value on a light board (about #1c1d20). */
 const INK_VALUE = 0.115;
 /** Ink fainter than this would vanish; lighter greys draw at this strength. */
@@ -131,39 +125,49 @@ export const legible = (color: string, theme: BoardTheme): string => {
     return toHex({ ...lab, L });
 };
 
+const value = (c: { r: number; g: number; b: number }) => (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) / 255;
+
 /**
- * The pen for a colour from the picture. In `ink` mode a grey or black is
- * adaptive ink, at the strength that gives its shade on a white board, so it
- * follows the theme even if the user switches later. Everything else is made
- * legible on the board as it is now.
+ * The pen for a colour from the picture, drawn on `surface` (its paper,
+ * whiteboard or blackboard). A grey or black is adaptive ink, so it follows
+ * the theme even if the user switches later, as strong as it stands out
+ * from the surface, darker or lighter. Everything else is made legible on
+ * the board as it is now.
  */
-export const penFor = (color: string, mode: ColorMode, theme: BoardTheme): Pen => {
+export const penFor = (color: string, theme: BoardTheme, surface: string = WHITE_PAPER): Pen => {
     const c = parseColor(color);
     if (!c) return { color, alpha: 1 };
     const lab = oklab(c.r, c.g, c.b);
-    if (mode === "ink" && Math.hypot(lab.a, lab.b) < NEUTRAL_CHROMA && lab.L < PAPER_LIGHTNESS) {
-        const value = (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) / 255;
-        const alpha = Math.min(1, Math.max(MIN_INK, (1 - value) / (1 - INK_VALUE)));
-        return { color: ADAPTIVE_INK, alpha };
+    if (Math.hypot(lab.a, lab.b) < NEUTRAL_CHROMA) {
+        const back = value(parseColor(surface) ?? { r: 255, g: 255, b: 255 });
+        const v = value(c);
+        // Ink at full strength is as far from the surface as the darkest (or lightest) pen goes.
+        const strength = v <= back ? (back - v) / Math.max(0.05, back - INK_VALUE) : (v - back) / Math.max(0.05, 1 - INK_VALUE - back);
+        return { color: ADAPTIVE_INK, alpha: Math.min(1, Math.max(MIN_INK, strength)) };
     }
     return { color: legible(color, theme), alpha: 1 };
 };
 
 /**
- * How close to the board a colour may be and still pass for it: no lighter
- * (on a dark board) or darker (on a light one) than `lightness` past the
- * board's own, and no more colourful than `chroma`.
+ * Whether a colour could be paper or a whiteboard lying on `under`: light,
+ * nearly grey, and lighter than what it lies on (a tinted panel on a page
+ * is darker than the page).
  */
-const BOARD_LIKE = { lightness: 0.1, chroma: 0.06 } as const;
+export const isPaperOn = (color: string, under: string): boolean => {
+    const [lab, back] = [labOf(color), labOf(under)];
+    return lab !== null && back !== null && lab.L >= PAPER.lightness && Math.hypot(lab.a, lab.b) <= PAPER.chroma && lab.L >= back.L + PAPER.lift;
+};
 
-/**
- * Whether a colour passes for the board's background: black or near-black
- * on a dark board, white or near-white on a light one. A large region in it
- * needs no strokes, since the board already shows it.
- */
-export const passesForBoard = (color: string, theme: BoardTheme): boolean => {
-    const lab = labOf(color);
-    if (!lab || Math.hypot(lab.a, lab.b) >= BOARD_LIKE.chroma) return false;
-    const board = BOARD_LAB[theme].L;
-    return theme === "dark" ? lab.L < board + BOARD_LIKE.lightness : lab.L > board - BOARD_LIKE.lightness;
+/** `color` laid over `under` at `alpha`, as it looks. */
+export const over = (color: string, alpha: number, under: string): string => {
+    const [c, b] = [parseColor(color), parseColor(under)];
+    if (!c || !b) return color;
+    const t = Math.min(1, Math.max(0, alpha));
+    return `#${[[c.r, b.r], [c.g, b.g], [c.b, b.b]].map(([x, y]) => hex2(Math.round(y + (x - y) * t))).join("")}`;
+};
+
+/** How different two colours look (OKLab distance; 0.02 is about the least anyone notices). */
+export const difference = (a: string, b: string): number => {
+    const [x, y] = [labOf(a), labOf(b)];
+    return x && y ? Math.hypot(x.L - y.L, x.a - y.a, x.b - y.b) : 1;
 };

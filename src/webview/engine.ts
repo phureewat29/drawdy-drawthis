@@ -46,6 +46,9 @@ export const createEngine = ({ config, post, onState, importModule, classifyPixe
     const PAD_GREY = "rgb(127, 127, 127)";
     /** Low temperature keeps diagrams exact; photos read better with a little freedom. */
     const TEMPERATURE = { drawing: 0.2, photo: 0.6 } as const;
+    /** After a loop, each retry samples this much more freely, up to MAX_TEMPERATURE, to leave the rut. */
+    const RETRY_HEAT = 0.3;
+    const MAX_TEMPERATURE = 1;
     const TEXT_EVERY_MS = 100;
     const PROGRESS_EVERY_MS = 150;
     /** An unused model gives its GPU memory back after this long. */
@@ -446,7 +449,8 @@ export const createEngine = ({ config, post, onState, importModule, classifyPixe
                 return;
             }
             post({ type: "gen-started", runId, kind: read });
-            const inputs = await processor!(raw, PROMPT);
+            // Carrying on after a loop: the SVG so far is the start of the answer.
+            const inputs = await processor!(raw, PROMPT + message.prefix);
             stopping = new lib.InterruptableStoppingCriteria();
             generatingRun = runId;
             let buffered = "";
@@ -472,7 +476,7 @@ export const createEngine = ({ config, post, onState, importModule, classifyPixe
             await model!.generate({
                 ...inputs,
                 do_sample: true,
-                temperature: TEMPERATURE[read],
+                temperature: Math.min(MAX_TEMPERATURE, TEMPERATURE[read] + RETRY_HEAT * message.attempt),
                 max_new_tokens: MAX_NEW_TOKENS,
                 repetition_penalty: 1.0,
                 streamer,
