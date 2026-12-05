@@ -116,14 +116,29 @@ export const gradientAverage = (node: SvgNode, byId: SceneContext["byId"], depth
     return mix(parts.filter((p) => p.weight > 0)) ?? ordered[0].color;
 };
 
-/** A pattern's ink: the colour of the first thing it paints. */
-const patternInk = (node: SvgNode): Rgba | null => {
-    const walk = (n: SvgNode, style: ComputedStyle): Rgba | null => {
+/** Whether a rect's side, as written, spans a tile side of `tile`. */
+const spans = (value: string | undefined, tile: number) =>
+    value?.trim().endsWith("%") ? parseFloat(value) >= 100 : length(value) >= tile;
+
+/**
+ * A pattern's ink: the colour of the first thing it paints, and whether
+ * that is a backdrop filling the whole tile, which makes the pattern a
+ * textured solid colour rather than marks on what is under it.
+ */
+const patternInk = (node: SvgNode): { color: Rgba; solid: boolean } | null => {
+    const [tileWidth, tileHeight] = [length(node.attrs.width), length(node.attrs.height)];
+    const walk = (n: SvgNode, style: ComputedStyle): { color: Rgba; solid: boolean } | null => {
         for (const child of n.children) {
             const s = cascade(style, child.attrs);
             if (SHAPE_ELEMENTS.has(child.name)) {
-                if (s.fill.kind === "color") return s.fill.color;
-                if (s.stroke.kind === "color") return s.stroke.color;
+                const solid =
+                    child.name === "rect" &&
+                    length(child.attrs.x) <= 0 &&
+                    length(child.attrs.y) <= 0 &&
+                    spans(child.attrs.width, tileWidth) &&
+                    spans(child.attrs.height, tileHeight);
+                if (s.fill.kind === "color") return { color: s.fill.color, solid: solid && s.opacity * s.fillOpacity >= 0.5 };
+                if (s.stroke.kind === "color") return { color: s.stroke.color, solid: false };
             }
             const inner = walk(child, s);
             if (inner) return inner;
@@ -150,9 +165,11 @@ const resolvePaint = (ref: PaintRef, style: ComputedStyle, opacity: number, byId
             if (server?.name === "linearGradient" || server?.name === "radialGradient") {
                 color = gradientAverage(server, byId);
             } else if (server?.name === "pattern") {
-                // Patterns are mostly texture (paper grain, grids): a light tint of their ink.
-                color = patternInk(server);
-                weaken = 0.3;
+                // Most patterns are texture (paper grain, ruled lines, a grid): a light tint
+                // of their ink. One over a backdrop of its own is that backdrop's colour.
+                const ink = patternInk(server);
+                color = ink?.color ?? null;
+                weaken = ink?.solid ? 1 : 0.3;
             } else {
                 color = ref.fallback;
             }

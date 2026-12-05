@@ -174,14 +174,15 @@ describe("pen sizes", () => {
         expect(penUnit(frameOf(150))).toBeCloseTo(0.5);
     });
 
-    it("squeeze the picture's own line widths toward a normal pen", () => {
+    it("draw the picture's own line widths closer to a normal pen, thin ones more so", () => {
         const widthOf = (svgWidth: number) => {
             const line = { kind: "shape" as const, outline: [{ points: [[0, 300], [600, 300]] as Point[], closed: false }], fill: null, fillRule: "nonzero" as const, stroke: { paint: { color: "#c00", alpha: 1 }, width: svgWidth, dash: "solid" as const } };
             return planPrimitive(line, 0, ON_PAPER()).strokes[0].width;
         };
         expect(widthOf(0.2)).toBeCloseTo(0.8); // a hairline still shows
         expect(widthOf(1.4)).toBeCloseTo(1.4); // a normal line stays as it is
-        expect(widthOf(5.6)).toBeCloseTo(2.8); // four times as wide comes out twice as wide
+        expect(widthOf(0.7)).toBeCloseTo(1.4 * Math.SQRT1_2); // half as wide comes out about 0.7 times as wide
+        expect(widthOf(5.6)).toBeCloseTo(1.4 * 4 ** 0.8); // four times as wide comes out three times as wide
         expect(widthOf(60)).toBeCloseTo(6); // a band is capped
     });
 });
@@ -235,6 +236,19 @@ describe("plan", () => {
         expect(surfaceOf(shape("#e6b8af", square(150, 100, 300)), FRAME, "#ffffff")).toBeNull();
         // Paint the colour of the surface doesn't show, so it isn't drawn.
         expect(planPrimitive(shape("#fdfdfd", square(100, 100, 50)), 0, ON_PAPER()).strokes).toEqual([]);
+    });
+
+    it("leaves out lines too faint to see, like wood grain", () => {
+        const grain = (alpha: number) => ({
+            kind: "shape" as const,
+            outline: [{ points: [[0, 300], [600, 296]] as Point[], closed: false }],
+            fill: null,
+            fillRule: "nonzero" as const,
+            stroke: { paint: { color: "#5e3d25", alpha }, width: 2, dash: "solid" as const },
+        });
+        const onWood: PlanOptions = { theme: "dark", frame: FRAME, surface: "#80552e" };
+        expect(planPrimitive(grain(0.18), 0, onWood).strokes).toEqual([]);
+        expect(planPrimitive(grain(1), 0, onWood).strokes).toHaveLength(1);
     });
 
     it("draws black and grey in theme ink, as strong as they stand out from the surface", () => {

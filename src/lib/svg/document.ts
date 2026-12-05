@@ -66,18 +66,60 @@ export const isRendered = (node: SvgNode): boolean => {
     return true;
 };
 
+const SUPERSCRIPT: Record<string, string> = {
+    ...Object.fromEntries([..."0123456789"].map((d, i) => [d, "⁰¹²³⁴⁵⁶⁷⁸⁹"[i]])),
+    "+": "⁺", "-": "⁻", "−": "⁻", "=": "⁼", "(": "⁽", ")": "⁾", n: "ⁿ", i: "ⁱ",
+};
+const SUBSCRIPT: Record<string, string> = {
+    ...Object.fromEntries([..."0123456789"].map((d, i) => [d, "₀₁₂₃₄₅₆₇₈₉"[i]])),
+    "+": "₊", "-": "₋", "−": "₋", "=": "₌", "(": "₍", ")": "₎",
+};
+
+/**
+ * Raised or lowered text (a square, a chemical formula's count) as
+ * superscript or subscript characters, since board text has no baseline
+ * of its own. Text with no such characters, such as a fit class (H7), stays
+ * as it is: that is how it is written by hand.
+ */
+const script = (text: string, raised: boolean) => {
+    const table = raised ? SUPERSCRIPT : SUBSCRIPT;
+    const chars = [...text.trim()];
+    return chars.length > 0 && chars.every((c) => table[c]) ? chars.map((c) => table[c]).join("") : text;
+};
+
+/** Which way a tspan moves the baseline, from `baseline-shift`: up is negative, as with `dy`. */
+const baselineShift = (n: SvgNode): number => {
+    const value = n.attrs["baseline-shift"] ?? /baseline-shift\s*:\s*([^;]+)/.exec(n.attrs.style ?? "")?.[1];
+    if (!value) return 0;
+    if (value.trim() === "super") return -1;
+    if (value.trim() === "sub") return 1;
+    return -Math.sign(parseFloat(value) || 0);
+};
+
 /** Text of a `<text>` element: its own and its tspans', whitespace collapsed. */
 export const textContent = (node: SvgNode): string => {
     const own = node.attrs["data-ocr"];
     if (own) return own.trim();
     const parts: string[] = [];
-    const walk = (n: SvgNode) => {
+    // `dy` moves the baseline for everything after it; a tspan with its own `x` starts a new line.
+    let drift = 0;
+    const walk = (n: SvgNode, small: boolean) => {
         for (const c of n.children) {
-            if (c.name === TEXT_RUN) parts.push(c.text);
-            else if (TEXTUAL.has(c.name)) walk(c);
+            if (c.name === TEXT_RUN) {
+                const shift = baselineShift(n) || (small ? Math.sign(drift) : 0);
+                parts.push(n !== node && shift !== 0 ? script(c.text, shift < 0) : c.text);
+            } else if (TEXTUAL.has(c.name)) {
+                if (c.attrs.x !== undefined || c.attrs.y !== undefined) {
+                    // A new line: a space keeps its first word off the last line's.
+                    drift = 0;
+                    if (parts.length > 0) parts.push(" ");
+                }
+                drift += parseFloat(c.attrs.dy ?? "") || 0;
+                walk(c, small || c.attrs["font-size"] !== undefined || /font-size/.test(c.attrs.style ?? ""));
+            }
         }
     };
-    walk(node);
+    walk(node, false);
     return parts.join("").replace(/\s+/g, " ").trim();
 };
 

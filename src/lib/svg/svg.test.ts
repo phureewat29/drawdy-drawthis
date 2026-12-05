@@ -142,6 +142,16 @@ describe("streaming document", () => {
         expect(textContent(plain)).toBe("H2O");
     });
 
+    it("writes raised and lowered text as superscripts and subscripts", () => {
+        const text = (inner: string) => textContent(createSvgStream().feed(`<svg><text x="0" y="20">${inner}</text></svg>`)[0]);
+        expect(text(`ax<tspan dy="-11" font-size="22">2</tspan><tspan dy="11"> + bx + c = 0</tspan>`)).toBe("ax² + bx + c = 0");
+        expect(text(`H<tspan baseline-shift="sub">2</tspan>O`)).toBe("H₂O");
+        expect(text(`φ47<tspan baseline-shift="sub" font-size="10">H7</tspan>`)).toBe("φ47H7");
+        expect(text(`10<tspan style="baseline-shift: super; font-size: 8px">-3</tspan> m`)).toBe("10⁻³ m");
+        // Lines moved down with dy are lines, not subscripts.
+        expect(text(`<tspan x="0" dy="0">first line</tspan><tspan x="0" dy="1.2em">second</tspan>`)).toBe("first line second");
+    });
+
     it("places shapes on the board with their group's transform and gradient", () => {
         const stream = createSvgStream();
         const nodes = stream.feed(SVG);
@@ -156,6 +166,19 @@ describe("streaming document", () => {
         const [dot] = reader.primitivesOf(nodes[1]) as ShapePrimitive[];
         expect(dot.outline[0].points[0]).toEqual([60, 20]);
         expect(gradientAverage(stream.byId("g")!, stream.byId)).toMatchObject({ r: 127.5, g: 127.5, b: 127.5 });
+    });
+
+    it("reads a pattern over a backdrop as its colour, and lines alone as a light tint", () => {
+        const stream = createSvgStream();
+        const nodes = stream.feed(`<svg viewBox="0 0 100 100"><defs>
+            <pattern id="ink" width="20" height="20" patternUnits="userSpaceOnUse"><rect width="20" height="20" fill="#9b4d40"/><path d="M1 4h9" stroke="#b38c64"/></pattern>
+            <pattern id="ruled" width="100" height="10" patternUnits="userSpaceOnUse"><path d="M0 10H100" fill="none" stroke="#a8c4d1"/></pattern>
+            </defs><rect width="50" height="50" fill="url(#ink)"/><rect width="50" height="50" fill="url(#ruled)"/></svg>`);
+        const reader = createSceneReader({ byId: (id) => stream.byId(id), rootMatrix: IDENTITY, tolerance: 0.5 });
+        const [solid, lines] = nodes.map((n) => (reader.primitivesOf(n) as ShapePrimitive[])[0].fill);
+        expect(solid).toEqual({ color: "#9b4d40", alpha: 1 });
+        expect(lines?.color).toBe("#a8c4d1");
+        expect(lines?.alpha).toBeLessThan(0.5);
     });
     it("applies <style> rules: over attributes, under the style attribute", () => {
         const stream = createSvgStream();

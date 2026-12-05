@@ -37,7 +37,7 @@ const DEFAULT_CANVAS = 2048;
 /** How far curves may stray when flattened, in reference pixels. */
 const TOLERANCE = 0.35;
 const REPEAT_WINDOW = 60;
-const REPEAT_LIMIT = 8;
+const REPEAT_LIMIT = 2;
 
 const canvasOf = (root: SvgNode): ViewBox => {
     const vb = parseViewBox(root.attrs.viewBox);

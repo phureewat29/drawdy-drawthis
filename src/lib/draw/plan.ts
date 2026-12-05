@@ -98,12 +98,13 @@ export const penUnit = (frame: Rect): number =>
 const pictureUnit = (frame: Rect): number => Math.max(frame.width, frame.height) / REFERENCE_SIZE;
 
 /**
- * The picture's own line widths, in reference pixels, squeezed toward the
- * normal pen: a line k times as wide as normal is drawn about √k times as
- * wide, within `min`..`max`. Hairlines stay visible, and a thick band
- * reads as a bold line instead of a blob.
+ * The picture's own line widths, in reference pixels, drawn closer to the
+ * normal pen: a line k times thinner than normal is drawn about √k times
+ * thinner, so hairlines stay visible; one k times bolder is drawn about
+ * k^0.8 times bolder, so a plan's walls still stand out from its fittings.
+ * All within `min`..`max`, so a thick band reads as a bold line, not a blob.
  */
-const LINE = { normal: 1.4, squeeze: 0.5, min: 0.8, max: 6 } as const;
+const LINE = { normal: 1.4, thin: 0.5, bold: 0.8, min: 0.8, max: 6 } as const;
 
 /** A shape's edge is bolder on big shapes than on small details, within these factors. */
 const OUTLINE_WEIGHT = { size: 150, growth: 0.2, min: 0.8, max: 1.25 } as const;
@@ -113,7 +114,8 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
 /** Board width for a line the picture draws `boardWidth` wide. */
 const lineWidth = (boardWidth: number, frame: Rect): number => {
     const reference = boardWidth / pictureUnit(frame);
-    return clamp(LINE.normal * (reference / LINE.normal) ** LINE.squeeze, LINE.min, LINE.max) * penUnit(frame);
+    const k = reference / LINE.normal;
+    return clamp(LINE.normal * k ** (k < 1 ? LINE.thin : LINE.bold), LINE.min, LINE.max) * penUnit(frame);
 };
 
 /** Board width for the edge of a region this big. */
@@ -196,7 +198,9 @@ const planShape = (shape: ShapePrimitive, index: number, options: PlanOptions): 
     const { rings, share } = fillArea(shape, frame);
     const bounds = boundsOf(rings.flat());
     const stroke =
-        shape.stroke && shape.stroke.paint.alpha >= MIN_ALPHA && difference(shape.stroke.paint.color, surface) >= CONTRAST.unseen
+        shape.stroke &&
+        shape.stroke.paint.alpha >= MIN_ALPHA &&
+        difference(over(shape.stroke.paint.color, shape.stroke.paint.alpha, surface), surface) >= CONTRAST.unseen
             ? shape.stroke
             : null;
     const fill = shape.fill && shape.fill.alpha >= MIN_ALPHA ? shape.fill : null;
@@ -237,7 +241,6 @@ const planShape = (shape: ShapePrimitive, index: number, options: PlanOptions): 
             outline(edge);
         } else {
             // A larger area in a strong colour: hatched, lighter and sparser when big.
-            if (process.env.DEBUG) console.log("hatch", fill.color, fill.alpha.toFixed(2), "share", share.toFixed(3), "contrast", contrast.toFixed(3), "surface", surface, "thick", (thickness / picture).toFixed(1));
             const large = share >= LARGE_REGION.share;
             const width = PEN.hatchWidth * u;
             const spacing = PEN.hatchSpacing * u * (large ? LARGE_REGION.spacing : 1);
