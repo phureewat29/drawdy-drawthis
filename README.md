@@ -1,90 +1,117 @@
 # Draw This!
 
-**Select a picture and watch it get redrawn beside it, stroke by stroke.**
+**Turn a photo of your notes into a drawing you can edit.**
 
-Draw This! looks at a picture on your board and draws it again next to the
-original, by hand: outlines, hatching or paint, and handwritten labels for
-any text it reads. The drawing appears live, a shape at a time, and every
-stroke is an ordinary Drawdy pen stroke you can move, recolour or erase. It
-runs in your browser.
+An extension for
+<a href="https://drawdy.io"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/drawdy-logo-dark.svg"><img src=".github/assets/drawdy-logo-light.svg" alt="Drawdy" height="22"></picture></a>,
+the free whiteboard where people and AI draw together.
+
+Take a photo of the whiteboard after a meeting, or of a page in your
+notebook, and put it on your Drawdy board. Draw This! draws it again beside
+the photo, one stroke at a time, while you watch. Lines become pen strokes
+you can move and recolour, and words become text you can edit.
+
+![A photo of a hand-drawn server diagram is selected and Draw This! is pressed. Its boxes, arrows and labels are drawn again beside it, stroke by stroke.](.github/assets/demo.gif)
+
+## How it works
+
+![1. Select a photo: a whiteboard, a page of notes, a sketch or a floor plan. 2. Press Draw This!: it draws the photo again beside it, stroke by stroke, on your board. 3. Edit what it drew: lines are pen strokes and words are text, so you can move, recolour or retype them.](.github/assets/how-it-works.png)
 
 ## Made for
 
-- **Whiteboard sessions**: turn a screenshot, chart or photo into a sketch
-  you can mark up.
-- **Diagrams and charts**: redraw a pasted figure in the board's own
-  hand-drawn look, with its labels as editable text.
-- **Teaching and explaining**: draw a picture out in front of everyone,
-  then annotate it.
-- **Just for fun**: see how your photo looks as a hatched drawing.
+- **Whiteboard notes**: bring a meeting's notes, boxes and arrows onto your
+  board, ready to edit.
+- **Paper notes and sketches**: a page of a notebook, or a sketch on the
+  back of a printout.
+- **Floor plans and CAD drawings**: walls stay bold, dimension lines stay
+  fine, and room names and sizes become text.
+- **Chalkboards and diagrams**: formulas, graphs and labelled figures,
+  redrawn in the board's hand-drawn look.
 
-## How to use it
+## What it does
 
-1. Select a picture on the board.
-2. Click the **Draw This!** button on the right edge of the board.
-3. Pick a style and press **Draw it**.
+### Draws it again, beside the photo
 
-The drawing appears to the right of the picture, at the same size, in a
-free spot. Press **Stop** at any time; what is drawn so far stays. When it
-is done, **Remove** takes it off the board.
+Select a picture and press **Draw This!**. The drawing appears to the right
+of the photo, at the same size, and fills in as you watch. A page of notes
+takes about a minute. Press **Stop** at any time and keep what is drawn so
+far. **Remove** takes the drawing off the board.
 
-You can also right-click a picture and choose **Extension → Draw This!**. It
-draws in the style you last picked.
+### Strokes you can move, words you can edit
 
-Select something other than a single picture, such as a few shapes, and
-Draw This! redraws how the selection looks.
+Every line is an ordinary Drawdy pen stroke: move it, recolour it or erase
+it. Every word is text, so double-click one to fix it. Raised and lowered
+numbers stay that way, as in x² or H₂O, and CAD symbols such as ⌀ come
+through.
 
-## Styles
+Lines keep their weight, so a plan's walls stay bold and its dimension
+lines fine. Areas in a strong colour are hatched. Pale ones, such as a
+room's floor, get an outline.
 
-- **Sketch**: outlines only, like a pencil sketch.
-- **Hatch**: outlines, with diagonal hatching to fill the shapes. The default.
-- **Paint**: dense strokes that fill every shape with its colour.
+### Leaves out what's around the notes
 
-## Colours
+Draw This! skips the paper or whiteboard itself, its frame, the marker
+tray, the desk and a notebook's ruled lines. It skips marks too faint to
+see, such as wood grain, too.
 
-Draw This! picks pens that show on your board. It tells drawings and photos
-apart by itself:
+### Picks pens that show
 
-- In a **drawing**, such as a diagram, chart or line art, black and grey
-  become Drawdy's own ink: dark on a light board, light on a dark one. It
-  follows the board if you switch themes later.
-- A **photo** keeps its colours. Any that would vanish into the board, such
-  as deep shadows on a dark board, are lightened just enough to show, and a
-  large area the board already shows, such as a black night sky on a dark
-  board, is left out.
+Black and grey become Drawdy's own ink: dark on a light board and light on
+a dark one, and it follows if you switch themes. White chalk becomes the
+same ink. Other colours keep their hue, made lighter or darker just enough
+to show.
+
+### Try again if it slips
+
+Now and then it misreads a word or leaves out a line. Fix it by hand, or
+press **Draw This!** again: each attempt comes out a little different.
 
 ## Getting started
 
-The first time, Draw This! asks to download its picture model, about 2.5 GB.
-It downloads once and stays on this device, so later sessions start right
-away. An interrupted download picks up where it stopped. To free the space,
-click **Remove download** at the bottom of the panel.
+1. Open a board on [Drawdy](https://drawdy.io) and click the **Draw This!**
+   button on its right edge.
+2. The first time, it asks to download its picture model, about 2.5 GB.
+   This happens once; after that it opens right away. If the download
+   stops, it picks up where it left off.
+3. Select a photo on the board and press **Draw This!**.
+
+You can also right-click a picture and choose **Extension → Draw This!**.
 
 ## Good to know
 
-- Needs WebGPU: use an up-to-date Chrome or Edge on a computer. A computer
-  with 16 GB of memory works best.
-- A diagram takes about a minute to draw. A detailed photo can take 15
-  minutes or more, though its main shapes appear in the first few: press
-  **Stop** whenever you have enough. The first drawing of a session also
-  waits for the model to load.
+- Needs WebGPU: use an up-to-date Chrome or Edge on a computer. It works
+  best with 16 GB of memory.
+- A busy picture, such as a full CAD sheet, can take 10 minutes or more,
+  but its main shapes appear in the first few. Press **Stop** when you have
+  enough.
+- The first drawing of a session also waits for the model to load.
+- Select something other than one picture, such as a few shapes, and it
+  redraws how they look.
 - The drawing's strokes are grouped: click one to select them all.
-- Undo removes the drawing a few strokes at a time, in the batches they
+- Undo takes the drawing away a few strokes at a time, in the batches they
   arrived in.
+- If the model starts going round in circles, Draw This! sets it back to
+  just before the repeat and lets it carry on. After two tries, it stops
+  there.
 - The model gives its memory back after 15 minutes without a drawing.
+- To free the 2.5 GB, click **Remove download** at the bottom of the panel.
 
 ## Permissions
 
 - **Board**: to read the selected picture and add the drawing.
-- **Interface**: for the panel, its button and the right-click menu.
-- **Storage**: to keep the download on this device. If you deny it, Draw This!
-  still works, but downloads the model again each session.
+- **Interface**: to show its panel, button and menu.
+- **Storage**: to keep the model on your device, so it downloads only once.
+  If you deny it, Draw This! still works, but downloads the model again
+  each session.
 
 ## Privacy
 
-Your pictures never leave your browser. The only network requests download
-public files once: the picture model from Hugging Face, at a fixed version,
-and its runtime from jsDelivr, checked against a pinned fingerprint.
+Draw This! reads your photos on your own computer and sends them nowhere.
+Its only network requests download public files once: the picture model
+from Hugging Face, at a fixed version, and its runtime from jsDelivr,
+checked against a pinned fingerprint.
 
-For how it works and how to build it, see the
+Building or curious how it works? See the
 [developer guide](docs/development.md).
+
+MIT licensed.
