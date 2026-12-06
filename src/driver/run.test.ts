@@ -101,6 +101,28 @@ describe("the live feed", () => {
         expect(runner.lines()).toEqual(feeds);
     });
 
+    it("draws strokes held for a label once the model stops, once only, even when it carries on after a cut", async () => {
+        const { runner, engine, feeds, release } = setup();
+        const head = `<svg viewBox="0 0 400 300"><g fill="none" stroke="#000" stroke-width="2">`;
+        const letters = `<path d="M100 186V200M100 186Q110 186 110 193 110 200 100 200M114 186V200M114 186H122V193H114M126 186V200M126 186H134V193H126M138 186L142 200 146 186"/>`;
+        // One tag without end: the guard cuts before it, while the letters still wait for a label.
+        const runaway = `<path d="M0 0${" L1 1".repeat(700)}`;
+        const circles = [0, 1, 2].map((i) => `<circle cx="${250 + i * 40}" cy="150" r="10"/>`).join("");
+        jest.mocked(engine.generate).mockImplementation(async (_id: string, request: { prefix: string }, handlers: GenerationHandlers) => {
+            handlers.onStarted({ picture: { width: 400, height: 300 }, scaled: { width: 2048, height: 1536 }, side: 2048, temperature: 0.2, promptTokens: 1000 });
+            handlers.onText(request.prefix ? circles + `</g></svg>` : head + letters + runaway, 900);
+            handlers.onDone({ tokens: 900, ms: 900, stopped: true });
+        });
+        const started = runner.start();
+        await settle();
+        release();
+        await started;
+        await settle();
+        const texts = feeds.map((line) => line.text);
+        expect(texts).toContain("7 held strokes drawn: no words landed on them");
+        expect(texts.at(-1)).toMatch(/^done: 10 strokes, 0 labels/);
+    });
+
     it("keeps nothing without the debug flag", async () => {
         const { runner, stored, release } = setup();
         const started = runner.start();

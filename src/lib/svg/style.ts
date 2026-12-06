@@ -123,6 +123,12 @@ export const declarationsFor = (
     return Object.assign({}, ...matched.map((r) => r.declarations));
 };
 
+/** Whether an element of this style lays down any paint: a fill or a stroke that shows. */
+export const paints = (style: ComputedStyle): boolean =>
+    !style.hidden &&
+    style.opacity > 0 &&
+    ((style.fill.kind !== "none" && style.fillOpacity > 0) || (style.stroke.kind !== "none" && style.strokeOpacity > 0 && style.strokeWidth > 0));
+
 export const parsePaint = (value: string): PaintRef | null => {
     const v = value.trim();
     if (v === "none") return { kind: "none" };

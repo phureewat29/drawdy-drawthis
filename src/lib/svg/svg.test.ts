@@ -4,7 +4,7 @@ import { createSvgStream, textLines, type SvgNode } from "./document.ts";
 import { flatten, parsePath } from "./path.ts";
 import { createSceneReader, gradientAverage, type ShapePrimitive } from "./scene.ts";
 import { outlineOf } from "./shapes.ts";
-import { cascade, DEFAULT_STYLE } from "./style.ts";
+import { cascade, DEFAULT_STYLE, paints } from "./style.ts";
 import { apply, fitViewBox, IDENTITY, parseTransform } from "./transform.ts";
 import { createXmlTokenizer } from "./xml.ts";
 
@@ -114,6 +114,18 @@ describe("transforms and colours", () => {
         expect(child.fill).toEqual({ kind: "color", color: { r: 255, g: 0, b: 0, a: 1 } });
         expect(child.opacity).toBeCloseTo(0.25);
         expect(child.stroke.kind).toBe("color");
+    });
+
+    it("tells a shape that paints nothing from one with a fill or a stroke that shows", () => {
+        const bare = cascade(DEFAULT_STYLE, { fill: "none" });
+        expect(paints(bare)).toBe(false);
+        expect(paints(cascade(bare, { stroke: "none" }))).toBe(false);
+        expect(paints(cascade(bare, { stroke: "#333", "stroke-width": "0" }))).toBe(false);
+        expect(paints(cascade(DEFAULT_STYLE, { opacity: "0" }))).toBe(false);
+        expect(paints(cascade(DEFAULT_STYLE, { display: "none" }))).toBe(false);
+        expect(paints(DEFAULT_STYLE)).toBe(true);
+        expect(paints(cascade(bare, { stroke: "#333" }))).toBe(true);
+        expect(paints(cascade(bare, { style: "fill: url(#paper)" }))).toBe(true);
     });
 });
 

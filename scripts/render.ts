@@ -98,6 +98,8 @@ const streamed = (text: string) => {
         i += n;
         if (sketcher.rut()) break;
     }
+    // Shapes held to see whether a label lands on them are drawn once the SVG ends, as the driver does.
+    strokes.push(...sketcher.flush().strokes);
     return { strokes, labels, ms: performance.now() - started, elements: sketcher.elements(), drawing: sketcher.drawing(), rut: sketcher.rut() };
 };
 

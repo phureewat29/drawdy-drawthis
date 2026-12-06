@@ -10,6 +10,7 @@
 import { DRAWABLE, NOT_RENDERED } from "../svg/document.ts";
 import { flatten, transformSubpaths } from "../svg/path.ts";
 import { length, outlineOf, SHAPE_ELEMENTS } from "../svg/shapes.ts";
+import { cascade, DEFAULT_STYLE, paints, type ComputedStyle } from "../svg/style.ts";
 import { canvasOf, fitViewBox, IDENTITY, multiply, parseTransform, parseViewBox, translate, type Matrix, type Point } from "../svg/transform.ts";
 import { createXmlTokenizer, type XmlEvent } from "../svg/xml.ts";
 import { boundsOf, type Rect } from "./geometry.ts";
@@ -232,8 +233,12 @@ export const createLoopGuard = (): LoopGuard => {
     let runFrom: Frame | null = null;
     /** Where the stall clock starts: the end of the last element drawn, or of `<defs>`. */
     let stallFrom = 0;
-    /** The elements drawn just before, oldest first, with the trace of their ink when it is a shape's that can be compared. */
-    const drawn: { frame: Frame; trace: Trace | null }[] = [];
+    /**
+     * The elements drawn just before, oldest first, with the trace of their
+     * ink when it is a shape's that can be compared, and whether it is a
+     * shape that paints nothing.
+     */
+    const drawn: { frame: Frame; trace: Trace | null; bare: boolean }[] = [];
     /** Strokes that could be letters lately, oldest first, each with the element it is in. */
     const letters: { frame: Frame; glyph: Glyph }[] = [];
     /**
@@ -249,6 +254,16 @@ export const createLoopGuard = (): LoopGuard => {
     /** `<use>` copies of shapes never made among the elements drawn lately, oldest first. */
     const lost: Frame[] = [];
     let letterSizes = { smallest: LETTER_SMALLEST, largest: LETTER_LARGEST };
+    /** Each element's style, as the drawing reads it, worked out when a shape first asks. */
+    const styles = new WeakMap<Frame, ComputedStyle>();
+    /** Whether the SVG has a `<style>` sheet, which may paint what its attributes leave bare. */
+    let styled = false;
+
+    const styleOf = (f: Frame): ComputedStyle => {
+        let style = styles.get(f);
+        if (!style) styles.set(f, (style = cascade(f.parent ? styleOf(f.parent) : DEFAULT_STYLE, f.attrs)));
+        return style;
+    };
 
     const remember = (f: Frame) => {
         recent.push(f);
@@ -283,13 +298,17 @@ export const createLoopGuard = (): LoopGuard => {
 
     /**
      * Compares a drawn element with those drawn just before it; a rut once
-     * it and enough of them trace the same lines. The cut keeps the first of
+     * it and enough of them trace the same lines. A shape that paints
+     * nothing (`bare`) counts only with others that paint nothing: the model
+     * may write a line again as a fill its group leaves bare, as SVGs that
+     * draw fill and stroke apart do, then move on, while one that writes
+     * only bare copies is stuck all the same. The cut keeps the first of
      * them and goes before the second.
      */
-    const redrawn = (f: Frame, trace: Trace | null): Rut | null => {
+    const redrawn = (f: Frame, trace: Trace | null, bare: boolean): Rut | null => {
         const same: Frame[] = [];
-        if (trace) for (const d of drawn) if (d.trace && sameTrace(trace, d.trace, SPOT_SHARE, grid)) same.push(d.frame);
-        drawn.push({ frame: f, trace });
+        if (trace) for (const d of drawn) if (d.trace && d.bare === bare && sameTrace(trace, d.trace, SPOT_SHARE, grid)) same.push(d.frame);
+        drawn.push({ frame: f, trace, bare });
         if (drawn.length >= SPOT_WINDOW) drawn.shift();
         return same.length + 1 >= SPOT_LIMIT ? repeat(lift(same[1], same[0].end), f, "redraw") : null;
     };
@@ -359,6 +378,8 @@ export const createLoopGuard = (): LoopGuard => {
     /** Looks at a drawn element's shape for redraws and rows of squiggles, and a `<use>` for a copy of nothing. */
     const looked = (f: Frame): Rut | null => {
         const lines = SHAPE_ELEMENTS.has(f.name) ? flatten(transformSubpaths(outlineOf(f.name, f.attrs), f.matrix), hair) : [];
+        // A style sheet may paint what the attributes leave bare, so with one every shape counts as painted.
+        const bare = lines.length > 0 && !styled && !paints(styleOf(f));
         const trace = lines.length > 0 ? traceOf(lines, spotSizes) : null;
         const small = lines.every((l) => {
             const b = boundsOf(l.points);
@@ -366,7 +387,7 @@ export const createLoopGuard = (): LoopGuard => {
         });
         shapes.push({ frame: f, box: trace?.box ?? boundsOf(lines.flatMap((l) => l.points)), small });
         if (shapes.length > SHAPES_KEPT) shapes.shift();
-        const found = redrawn(f, trace) ?? scribbled(f, glyphsOf(lines, hair, letterSizes, pen));
+        const found = redrawn(f, trace, bare) ?? scribbled(f, glyphsOf(lines, hair, letterSizes, pen));
         // A `<use>` draws only what its `id` names, and so nothing when that is no element in the SVG.
         const id = f.name === "use" ? hrefOf(f.attrs) : null;
         return found ?? (id !== null && !named.has(id) ? missed(f) : null);
@@ -449,6 +470,7 @@ export const createLoopGuard = (): LoopGuard => {
             if (!root && event.name !== "svg") continue;
             const frame = open(event);
             if (event.attrs.id !== undefined) named.add(event.attrs.id);
+            if (event.name === "style") styled = true;
             if (!root) {
                 root = frame;
                 // The same canvas the drawing reads, so an SVG that names no size is judged at the drawing's scale.

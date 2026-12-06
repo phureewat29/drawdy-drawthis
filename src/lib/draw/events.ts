@@ -1,7 +1,8 @@
 /**
  * What the sketcher reads and decides as the model writes, as events for
- * the live feed: each SVG element and what it became, what the photo and
- * the checks for repeats left out, and where the loop guard cut. Builders
+ * the live feed: each SVG element and what it became, what the photo, the
+ * checks for repeats and for words written twice left out or held back,
+ * and where the loop guard cut. Builders
  * here only count what the sketcher already has; they never walk points.
  */
 
@@ -34,6 +35,12 @@ export type SketchEvent =
     | { kind: "repeat"; tag: string; strokes: number }
     /** A line of text left out: written twice in one place, or over words already written. */
     | { kind: "restated"; text: string; twin: boolean }
+    /** A shape whose strokes look like writing, held for a few elements in case a label lands on it (see `lettering.ts`). */
+    | { kind: "held"; tag: string; strokes: number }
+    /** Held strokes drawn after all: no label landed on them in time, or the SVG ended. */
+    | { kind: "released"; strokes: number }
+    /** Strokes left out as they write a label's words again under it, as pen strokes. */
+    | { kind: "spelled"; text: string; strokes: number }
     /** A photo's sheet found, covering `share` of the drawing. */
     | { kind: "sheet"; share: number }
     /** The loop guard tripped: how the model got stuck, the element that showed it, and the character the SVG is cut at. */

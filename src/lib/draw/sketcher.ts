@@ -9,6 +9,7 @@ import { createSceneReader } from "../svg/scene.ts";
 import { canvasOf, fitViewBox, type Matrix, type ViewBox } from "../svg/transform.ts";
 import { lineEvents, photoEvent, shapeEvent, sizeOf, tagName, type SketchEvent } from "./events.ts";
 import type { Rect } from "./geometry.ts";
+import { createLettering, type Lettering } from "./lettering.ts";
 import { createLoopGuard, type Rut } from "./loops.ts";
 import { createPhotoInk, type Photo, type PhotoInk } from "./photo.ts";
 import { createRepeats, type Repeats } from "./repeats.ts";
@@ -35,6 +36,8 @@ export type Sketcher = {
     elements: () => number;
     /** Where the model got stuck, if it did; once it is found, nothing from its cut on is drawn (see `createLoopGuard`). */
     rut: () => Rut | null;
+    /** The strokes held back to see whether a label lands on them (see `createLettering`), for when no more SVG is coming. */
+    flush: () => Plan;
     /** Whether the SVG has ended. */
     finished: () => boolean;
 };
@@ -70,6 +73,8 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
     let photoInk: PhotoInk | null = null;
     /** Strokes drawn so far, so one the model draws again on top goes down once. */
     let repeats: Repeats | null = null;
+    /** Shapes that look like writing, held until it is clear whether a label lands on them. */
+    let lettering: Lettering | null = null;
     let count = 0;
     /** What the picture is drawn on so far: its paper until it paints a surface of its own. */
     let surface = WHITE_PAPER;
@@ -92,6 +97,7 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
         // The model's canvas is the whole picture, so the photo maps onto the drawing's area.
         photoInk = options.photo ? createPhotoInk(options.photo, drawing) : null;
         repeats = createRepeats(drawing);
+        lettering = createLettering(drawing, emit);
         emit?.({ kind: "canvas", canvas: sizeOf(whole), picture: canvas === whole ? null : sizeOf(canvas), board: sizeOf(drawing) });
     });
 
@@ -107,6 +113,14 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
         const size = Math.round(fontSize * 2) / 2;
         if (!scales.has(size)) scales.set(size, wanted);
         return scales.get(size)!;
+    };
+    /** Takes the ink of strokes a label dropped off what labels keep clear of. */
+    const takeBack = (dropped: readonly Ink[]) => {
+        if (dropped.length === 0) return;
+        const gone = new Set(dropped);
+        let kept = 0;
+        for (const i of ink) if (!gone.has(i)) ink[kept++] = i;
+        ink.length = kept;
     };
     const isTwin = (label: Label) =>
         placed.some((p) => p.text === label.text && Math.hypot(p.x - label.x, p.y - label.y) < 0.5 * label.fontSize);
@@ -127,12 +141,14 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
         const text = rut ? chunk.slice(0, Math.max(0, rut.at - fed)) : chunk;
         fed += chunk.length;
         for (const node of stream.feed(text)) {
-            if (!reader || !drawing || !repeats) continue;
+            if (!reader || !drawing || !repeats || !lettering) continue;
             const area = drawing;
             /** This element's labels: the lines of one text, cleared together. */
             const lines: Label[] = [];
             /** The size the picture writes each of `lines` at. */
             const sizes: number[] = [];
+            /** This element's strokes, judged together as writing or not. */
+            const made: Stroke[] = [];
             const primitives = reader.primitivesOf(node);
             if (primitives.length === 0) emit?.({ kind: "blank", tag: node.name });
             for (const found of primitives) {
@@ -156,8 +172,7 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
                 }
                 surface = laid ?? surface;
                 const fresh = repeats.fresh(plan.strokes);
-                strokes.push(...fresh);
-                ink.push(...fresh.map(inkOf));
+                made.push(...fresh);
                 if (primitive.kind === "text") {
                     if (plan.labels.length === 0) emit?.({ kind: "unlabelled", text: primitive.text, how });
                 } else if (fresh.length > 0 || plan.strokes.length === 0) {
@@ -174,7 +189,14 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
                     sizes.push(primitive.kind === "text" ? primitive.fontSize : label.fontSize);
                 }
             }
+            const inks = made.map(inkOf);
+            // Strokes shaped like letters may write a label's words again (see `lettering.ts`).
+            const verdict = made.length > 0 && lines.length === 0 ? lettering.shape(node.name, made, inks) : "draw";
+            if (verdict !== "drop") ink.push(...inks);
+            if (verdict === "draw") strokes.push(...made);
             if (lines.length > 0) {
+                // Held strokes a line lands on spell its words again, and go before it clears what is drawn.
+                for (const [i, line] of lines.entries()) takeBack(lettering.label(line, sizes[i]));
                 // A text that carries on a paragraph written line by line sits under it as the picture has it.
                 const { lines: under, paragraph } = followParagraph(lines, written, placed, ink);
                 // Words the board's wider handwriting would run into their neighbours move or write smaller.
@@ -188,8 +210,11 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
                 labels.push(...clear);
                 if (emit) lineEvents(lines, sizes, under, keep, clear, paragraph !== null).forEach((event) => emit(event));
             }
+            strokes.push(...lettering.passed());
             count++;
         }
+        // The SVG is whole, so no label is coming for strokes still held.
+        if (stream.finished() && lettering) strokes.push(...lettering.flush());
         if (emit && stream.rules().length > toldRules) {
             toldRules = stream.rules().length;
             emit({ kind: "styles", rules: toldRules });
@@ -206,6 +231,7 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
         drawing: () => drawing,
         elements: () => count,
         rut: guard.rut,
+        flush: () => ({ strokes: lettering?.flush() ?? [], labels: [] }),
         finished: () => stream.finished(),
     };
 };

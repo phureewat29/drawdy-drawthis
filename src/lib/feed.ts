@@ -159,6 +159,12 @@ export const formatEvent = (e: FeedEvent): { kind: FeedKind; text: string } | nu
             return { kind: "skip", text: `${e.tag}: ${plural(e.strokes, "stroke")} on top of earlier ones, skipped` };
         case "restated":
             return { kind: "skip", text: e.twin ? `text ${quote(e.text)} twice in one place, kept once` : `text ${quote(e.text)} over earlier words, left out` };
+        case "held":
+            return { kind: "skip", text: `${e.tag}: ${plural(e.strokes, "stroke")} shaped like letters, held in case words land on them` };
+        case "released":
+            return { kind: "svg", text: `${plural(e.strokes, "held stroke")} drawn: no words landed on them` };
+        case "spelled":
+            return { kind: "skip", text: `${plural(e.strokes, "stroke")} under ${quote(e.text)} write its words again, left out` };
         case "sheet":
             return { kind: "svg", text: `sheet found: ${percent(e.share)} of the drawing, what lies off it is left out` };
         case "rut":
@@ -216,7 +222,7 @@ const BURST = 6;
 const MAX_LOG = 5000;
 
 /** Events from the elements of the drawing, which can come many at once. */
-const BUSY = new Set<FeedEvent["kind"]>(["shape", "blank", "label", "unlabelled", "photo", "repeat", "restated"]);
+const BUSY = new Set<FeedEvent["kind"]>(["shape", "blank", "label", "unlabelled", "photo", "repeat", "restated", "held", "released"]);
 
 export type Feed = {
     /** Stamps an event's line with the time since the drawing started; busy events past BURST are counted instead. */
@@ -270,7 +276,7 @@ const count = (tally: Tally, e: FeedEvent) => {
             tally.left++;
             return;
         default:
-            // A repeat is a second word on a shape already counted.
+            // A repeat, or a shape held or let go, is a second word on a shape already counted.
             return;
     }
 };

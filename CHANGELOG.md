@@ -11,7 +11,8 @@
   board, its frame, the desk and a notebook's ruled lines are left out, and
   so are marks too faint to see.
 - Leaves out lines the photo doesn't show, on plain paper or a whiteboard.
-  A line the model draws twice goes down once.
+  A line the model draws twice goes down once, and words it writes both
+  as pen strokes and as text go down once, as text.
 - Text becomes handwriting text, sized so words don't overlap, with raised
   and lowered numbers written as x² or H₂O and CAD symbols such as ⌀. A
   note written over several lines keeps its lines and the space between

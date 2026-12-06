@@ -198,6 +198,8 @@ export const createRunner = (deps: RunnerDeps): Runner => {
         const end = async (phase: RunInfo["phase"], message?: string) => {
             if (run.finished) return;
             run.finished = true;
+            // Strokes held to see whether a label lands on them are drawn: no more SVG is coming.
+            if (sketcher) take(sketcher.flush());
             await flush().catch((err: unknown) => {
                 phase = "failed";
                 message = explain(err);
@@ -238,6 +240,8 @@ export const createRunner = (deps: RunnerDeps): Runner => {
                     // brings the sketcher to where the model picks up.
                     if (prefix) {
                         sketcher.feed(prefix);
+                        // The last attempt drew or dropped every shape it kept, so those held here are on the board already.
+                        sketcher.flush();
                         catchingUp = false;
                         feed.push({ kind: "caught-up", chars: prefix.length, elements: sketcher.elements() });
                     }
@@ -260,6 +264,8 @@ export const createRunner = (deps: RunnerDeps): Runner => {
                     if (sketcher.finished() || sketcher.rut()) engine.stop(run.generation);
                 },
                 onDone: ({ tokens, stopped }) => {
+                    // This attempt writes no more, so shapes held for a label to land on are drawn.
+                    if (sketcher && !run.finished) take(sketcher.flush());
                     // Stopped once the SVG closed, the model wrote all it had to.
                     if (meter) feed.push(meter.done(tokens, stopped && !sketcher?.finished()));
                     const rut = sketcher?.rut() ?? null;

@@ -326,6 +326,30 @@ shapes are down within about 5.
    list's lines, even 0.65 em apart, overlap well under half and stay,
    and a line written again sits less than 0.55 em from the one it
    repeats, so it is never taken for the next line of a paragraph.
+
+   The model also writes words twice: first as pen strokes shaped like
+   letters, then as text on the same spot. On the board the strokes read
+   as scribbles under the label, so `lettering.ts` leaves them out. A
+   shape looks like writing when it has 4 or more strokes, two in three
+   of them no bigger than a letter (48 units on a 1024 canvas), and a
+   quarter of its ink or more bends or runs another way than most of it.
+   Strokes spell a label again when half their ink, and two in three of
+   them, lie on its letters (within half an em of its ends and a quarter
+   em above or below them, as the picture places the text), each no more
+   than 1.5 em across, and the label has 2 letters or digits or more.
+
+   The strokes come first, so a shape that looks like writing waits. A
+   label that lands on it drops it. It is drawn once 3 more elements go
+   by with no label on it (more shapes that look like writing don't
+   count, as they are the same line), once 8 such shapes wait behind it,
+   or when the SVG ends or the model stops. Strokes written over a label
+   placed already go at once. An arrowhead, a tick, a checkbox or a cross
+   takes 1 to 3 strokes, and hatching, dashes and a ruler's ticks run one
+   way, so none of them waits. Pipes just above a small word lie more
+   than a quarter em off its letters, and a ring around a one-letter
+   label spells nothing, so both stay. On a page of marker notes this
+   leaves out a heading and a box's title, each first written as 13 to 18
+   strokes; boards with no words written twice draw just as before.
 7. The driver adds strokes in batches every 350 ms, grouped by one
    `groupId` and tagged in `meta.drawThis`. Each batch is one undo step.
 
@@ -351,7 +375,11 @@ signs of it:
   as dots, and over a third of the canvas, such as coats of paper, are left
   out, and so are text and `<use>`. Real pictures put at most 3 shapes on
   one spot, such as a brush stroke laid in three tones or a sketchy box
-  drawn three times.
+  drawn three times. A shape with no fill and no stroke counts only with
+  others like it: the model sometimes writes each line again with
+  `stroke="none"`, as SVGs that draw fill and stroke apart do, and then
+  moves on. A model that writes only such shapes, over and over, is still
+  stuck. With a `<style>` sheet, which may paint them, every shape counts.
 - **A row of one squiggle.** Six copies of one small pen stroke sit along a
   line, packed like letters: a line of text written as one squiggle over and
   over instead of words. `src/lib/draw/glyphs.ts` picks out the strokes that
@@ -388,7 +416,10 @@ whole lines as one zigzag over and over; the squiggle check stops them 18
 and 45 seconds before someone did. Another made up a font of tiny letters
 and set a heading with `<use>`s, half of them of letters it never made,
 drawing 5 strokes in 3 minutes; the check for copies of nothing stops it 52
-seconds in.
+seconds in. The same-spot check once stopped a live run by mistake, as
+it drew a chart's axes twice and wrote them bare four times more. Another
+SVG drew a box four times and bare three times more, then went on to
+finish the board with a note and two lines of text that the cut lost.
 
 The driver then cuts the SVG back to just before the trouble and has the
 model carry on from there with that SVG as the start of its answer, 0.3
@@ -416,8 +447,9 @@ event types in `src/lib/draw/events.ts`: the canvas; each shape, with its
 points, what the planner made of it, and its strokes, widths and pens;
 each label, with the size the picture writes it, the size it gets and
 whether it moved or shrank to clear its neighbours; what the photo, the
-repeat check and the check for restated words leave out; the loop guard's
-cuts; and the end of the SVG. The planner tells the sketcher how it drew
+repeat check and the check for restated words leave out; shapes held in
+case a label writes their words again, and whether they were drawn or
+left out; the loop guard's cuts; and the end of the SVG. The planner tells the sketcher how it drew
 each fill, or why it left a shape or a text out, through `onHow`
 (`PlanHow` in `plan.ts`). The driver (`run.ts`) adds the engine's side:
 the model loading, the picture as the model reads it, the temperature,
@@ -475,8 +507,8 @@ src/
   shared/              driver ⇄ webview protocol, icons
   lib/svg/             streaming SVG parser and scene reader
   lib/draw/            stroke planning, hatching, geometry, elements,
-                       the watch for a stuck model and the ink and letters
-                       it compares
+                       words written twice, the watch for a stuck model
+                       and the ink and letters it compares
   lib/                 placement, the live feed's lines, fp and guard
                        helpers
 scripts/               marketplace check, preview server, icons, render
@@ -522,4 +554,11 @@ step.
 - Labels keep clear of strokes drawn before them, not after: a line the
   model draws later can still cross a word.
 - The model now and then misreads a word, leaves out a line, or writes
-  words as pen strokes rather than text.
+  words as pen strokes rather than text. Strokes under a label go only
+  when 4 or more lie on its letters, so a stray letter or two can stay,
+  and words written only as strokes stay strokes.
+- A shape that looks like writing shows up a few elements late, while the
+  sketcher waits to see whether the model writes its words as text too.
+- The model sometimes makes up a font of tiny shapes and writes numbers
+  such as "#1" with `<use>`s of it, which draw as small marks. Nothing
+  tells such a row apart from rating stars or dots, so it stays.

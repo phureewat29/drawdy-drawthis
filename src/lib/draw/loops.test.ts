@@ -167,6 +167,27 @@ describe("loop guard", () => {
         expect(watch(next + `  </g>\n  <circle cx="700" cy="440" r="30"/>\n</svg>`).rut).toBeNull();
     });
 
+    /** A chart's axes, a unit or two off, as a fill its group leaves bare or as the line itself. */
+    const axes = (j: number, bare: boolean) => `    <path d="M175 ${461 + j} 175 502 282 ${504 - j}"${bare ? ` stroke="none"` : ""}/>\n`;
+    /** Drawn, then written again bare, over and over, as a live run wrote a chart's axes before moving on. */
+    const FILLS = [axes(0, false), axes(0, true), axes(1, false), axes(1, true), axes(2, true), axes(0, false), axes(2, true)].join("");
+    const BARE_GROUP = `  <g fill="none" stroke="#c90020" stroke-width="1">\n`;
+    const MOVES_ON = `  </g>\n  <circle cx="700" cy="440" r="30"/>\n</svg>`;
+
+    it("leaves alone a line written again as fills its group leaves bare, while the copies drawn are few", () => {
+        expect(watch(OPEN + BARE_GROUP + FILLS + MOVES_ON).rut).toBeNull();
+    });
+
+    it("still catches the same spot written over and over in shapes that paint nothing", () => {
+        const svg = OPEN + BARE_GROUP + Array.from({ length: 8 }, (_, i) => axes(i % 3, true)).join("") + MOVES_ON;
+        expect(watch(svg).rut?.kind).toBe("redraw");
+    });
+
+    it("counts every shape as painted in an SVG with a style sheet, which may paint what its attributes leave bare", () => {
+        const styled = OPEN + `  <style>path { stroke: #c90020 }</style>\n`;
+        expect(watch(styled + BARE_GROUP + FILLS + MOVES_ON).rut?.kind).toBe("redraw");
+    });
+
     const sketchy = Array.from({ length: 12 }, (_, i) => {
         const [x, y] = [100 + (i % 4) * 70, 100 + Math.floor(i / 4) * 50];
         // Outline, a second pass a unit or two off, and a part of a third.
