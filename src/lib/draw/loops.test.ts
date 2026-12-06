@@ -44,9 +44,12 @@ describe("loop guard", () => {
         expect(watch(next + `\n  <rect width="1024" height="1024" fill="url(#paper)"/>`).rut).toBeNull();
     });
 
+    // Copies spaced out with other shapes, so too few of them fall among the last 12 drawn for a redraw.
+    const between = (i: number) => `<circle cx="${100 + i * 70}" cy="600" r="20"/><circle cx="${100 + i * 70}" cy="700" r="20"/>`;
+
     it("counts copies that differ only in their names", () => {
         const group = (i: number) => `<g id="part${i}" class="c${i}" stroke="red"><path d="M10 10L50 50"/></g>`;
-        const svg = OPEN + Array.from({ length: 10 }, (_, i) => group(i)).join("\n");
+        const svg = OPEN + Array.from({ length: 10 }, (_, i) => group(i) + between(i)).join("\n");
         const { rut } = watch(svg);
         expect(rut?.kind).toBe("repeat");
         // Cut before the second group, not inside it.
@@ -55,13 +58,13 @@ describe("loop guard", () => {
     });
 
     it("counts copies a hair apart", () => {
-        const svg = OPEN + Array.from({ length: 10 }, (_, i) => `<path d="M100 ${200 + (i % 2)}L300 ${400 - (i % 2)}" stroke="#333"/>`).join("\n");
+        const svg = OPEN + Array.from({ length: 10 }, (_, i) => `<path d="M100 ${200 + (i % 2)}L300 ${400 - (i % 2)}" stroke="#333"/>` + between(i)).join("\n");
         expect(watch(svg).rut?.kind).toBe("repeat");
     });
 
     it("picks up after a loop with one copy kept, and the picture's own copies too", () => {
-        const box = `<path d="M0 0H9V9Z" stroke="#333"/>`;
-        const star = `<path d="M5 0 9 9 0 3Z" stroke="green"/>`;
+        const box = `<path d="M100 100H190V190Z" stroke="#333"/>`;
+        const star = `<path d="M400 100 440 190 350 130Z" stroke="green"/>`;
         // Two boxes the picture has, a star, then the star over and over.
         const svg = `<svg>\n  ${box}\n  <text x="1" y="2">hi</text>\n  ${box}\n  ${star}\n` + `  ${star}\n`.repeat(9) + `  <pa`;
         const { rut } = watch(svg);
@@ -127,5 +130,86 @@ describe("loop guard", () => {
         const svg = OPEN + `  <defs>\n${glyphs}  </defs>\n${uses}</svg>`;
         expect(svg.indexOf("</defs>")).toBeGreaterThan(13000);
         expect(watch(svg).rut).toBeNull();
+    });
+
+    /** A box drawn again a unit or two off each time, as a live run once did for a minute: dashes on and off, now and then stretched. */
+    const jittered = (i: number) => {
+        const j = [0, 2, 1, 2, 0, 1, 2, 1][i % 8];
+        const right = i % 5 === 4 ? 479 : 449;
+        const dashes = i % 3 === 2 ? "" : ` stroke-dasharray="4 8"`;
+        return `    <path id="divider-${i}" d="M${410 + j} 433 ${right} ${433 + (j % 2)} ${right - 1} 451 ${415 - j} 452ZM413 ${434 + j} ${right - 3} 433 ${right - 4} 450 416 451Z"${dashes}/>\n`;
+    };
+    const PAGE =
+        OPEN +
+        `  <g fill="none" stroke="#333" stroke-width="1">\n` +
+        `    <text x="90" y="80" font-size="24">Category dividers</text>\n` +
+        [90, 200, 310].map((x) => `    <path d="M${x} 427H${x + 80}V447H${x}Z"/>\n`).join("") +
+        `    <path d="M136 450H316" stroke-dasharray="4 6"/>\n`;
+
+    it("catches the same spot drawn over and over, each time a little off", () => {
+        const svg = PAGE + Array.from({ length: 12 }, (_, i) => jittered(i)).join("");
+        const { rut, fed } = watch(svg);
+        expect(rut?.kind).toBe("redraw");
+        // The stretched fifth box doesn't trace the same lines, so the sixth like the first is the seventh written.
+        expect(fed).toBeGreaterThan(svg.indexOf(jittered(6)));
+        expect(fed).toBeLessThan(svg.indexOf(jittered(7)));
+        // Cut back to just after the first.
+        expect(svg.slice(rut!.at)).toMatch(/^<path id="divider-1"/);
+        const next = resume(svg, rut!);
+        expect(next.split("divider-")).toHaveLength(2);
+        expect(watch(next + `  </g>\n  <circle cx="700" cy="440" r="30"/>\n</svg>`).rut).toBeNull();
+    });
+
+    const sketchy = Array.from({ length: 12 }, (_, i) => {
+        const [x, y] = [100 + (i % 4) * 70, 100 + Math.floor(i / 4) * 50];
+        // Outline, a second pass a unit or two off, and a part of a third.
+        return `<path d="M${x} ${y} ${x + 60} ${y - 2} ${x + 60} ${y + 38} ${x + 1} ${y + 38}Z"/><path d="M${x + 1} ${y + 1} ${x + 61} ${y} ${x + 59} ${y + 39} ${x} ${y + 37}Z"/><path d="M${x} ${y + 1} ${x + 60} ${y - 1} ${x + 60} ${y + 37}"/>`;
+    }).join("\n");
+    const piecemeal = Array.from({ length: 4 }, (_, i) => {
+        const x = 100 + i * 120;
+        // Side by side, then whole, twice over, then its corners picked out.
+        const sides = `<path d="M${x} 400H${x + 100}"/><path d="M${x + 100} 400V480"/><path d="M${x + 100} 480H${x}"/><path d="M${x} 480V400"/>`;
+        const whole = (o: number) => `<rect x="${x + o}" y="${400 - o}" width="100" height="80"/>`;
+        const corners = `<path d="M${x} 410V400H${x + 10}"/><path d="M${x + 90} 400H${x + 100}V410"/><path d="M${x + 100} 470V480H${x + 90}"/><path d="M${x + 10} 480H${x}V470"/>`;
+        return sides + whole(0) + whole(1) + corners;
+    }).join("\n");
+    const concentric =
+        Array.from({ length: 12 }, (_, i) => `<circle cx="300" cy="300" r="${8 + i * 8}"/>`).join("") +
+        Array.from({ length: 10 }, (_, i) => `<rect x="${600 + i * 6}" y="${200 + i * 6}" width="${240 - i * 12}" height="${200 - i * 12}"/>`).join("");
+    const hatched =
+        `<rect x="100" y="600" width="200" height="200"/>` +
+        Array.from({ length: 60 }, (_, i) => `<line x1="${100 + i * 3}" y1="600" x2="${100 + i * 3}" y2="800"/>`).join("") +
+        Array.from({ length: 60 }, (_, i) => `<line x1="100" y1="${600 + i * 3}" x2="300" y2="${600 + i * 3}"/>`).join("");
+    const notes =
+        `<rect x="400" y="600" width="300" height="220"/>` +
+        Array.from({ length: 14 }, (_, i) => `<text x="410" y="${620 + i * 14}" font-size="12">Line ${i} of the meeting notes</text><path d="M410 ${622 + i * 14}H690"/>`).join("");
+    const chart =
+        Array.from({ length: 11 }, (_, i) => `<path d="M100 ${200 + i * 30}H700" stroke="#ccc"/>`).join("") +
+        Array.from({ length: 11 }, (_, i) => `<path d="M${100 + i * 60} 200V500" stroke="#ccc"/>`).join("") +
+        `<path d="M100 200V500H700" stroke="#000"/>` +
+        Array.from({ length: 10 }, (_, i) => `<rect x="${110 + i * 60}" y="${500 - (i + 1) * 25}" width="40" height="${(i + 1) * 25}" fill="#4a7"/>`).join("");
+    const calligraphy = Array.from({ length: 8 }, (_, i) => {
+        const x = 100 + i * 90;
+        const stroke = (o: number) => `M${x + o} ${300 + o}C${x + 20} ${280 + o} ${x + 40} 340 ${x + 60 + o} 320L${x + 64} 330C${x + 40} 352 ${x + 18} 300 ${x - 2 + o} 312Z`;
+        // Body, a wet edge, dry brush along it and a highlight, all on one stroke.
+        return [0, 1, -1, 2].map((o, k) => `<path d="${stroke(o)}" fill="#111" opacity="${0.9 - k * 0.2}"/>`).join("");
+    }).join("\n");
+    const coats = ["#f5efe0", "url(#grain)", "url(#fibres)", "url(#stain)", "url(#light)", "url(#vignette)", "#fff"]
+        .map((fill) => `<rect width="1024" height="1024" fill="${fill}"/>`)
+        .join("");
+    const stipple = Array.from({ length: 80 }, (_, i) => `<circle cx="${500 + (i % 10) * 2.5}" cy="${500 + Math.floor(i / 10) * 2.5}" r="1.2"/>`).join("");
+
+    it.each([
+        ["a sketchy style that draws each box two or three times", sketchy],
+        ["a box drawn in pieces, then whole, then its corners", piecemeal],
+        ["concentric circles and nested boxes", concentric],
+        ["cross-hatching inside a box", hatched],
+        ["lines of notes stacked in a box", notes],
+        ["a chart's gridlines with axes and bars over them", chart],
+        ["calligraphy laid in several strokes on each glyph", calligraphy],
+        ["paper laid in several full-page coats", coats],
+        ["stippled shading of tiny dots", stipple],
+    ])("leaves alone %s", (_, body) => {
+        expect(watch(OPEN + `<g fill="none" stroke="#000">\n${body}\n</g>\n</svg>`).rut).toBeNull();
     });
 });

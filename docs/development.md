@@ -319,7 +319,7 @@ shapes are down within about 5.
 7. The driver adds strokes in batches every 350 ms, grouped by one
    `groupId` and tagged in `meta.drawThis`. Each batch is one undo step.
 
-The model sometimes gets stuck. `src/lib/draw/loops.ts` watches for three
+The model sometimes gets stuck. `src/lib/draw/loops.ts` watches for four
 signs of it:
 
 - **Copies.** It writes 8 copies of one element in its last 60, or 2,000
@@ -330,6 +330,18 @@ signs of it:
   on a 1024 canvas taken as the same, inside matching opening tags. So
   `note2`, `note3` and so on with one shape are copies, but a list's
   checkboxes, a table's rows and one symbol used in many places are not.
+- **The same spot.** Six of the last 12 shapes drawn trace the same lines:
+  at least 80% of each lies within about two units of the other, on a 1024
+  canvas. This catches one box drawn again and again a unit or two off,
+  which the copy check misses because no two copies have the same numbers.
+  A part of a shape is not the shape again, nor is a shape drawn around
+  it, so nested boxes, hatching and a box drawn side by side and then whole
+  all pass. `src/lib/draw/ink.ts` lays each shape's lines on a grid of
+  cells two units wide to compare them. Shapes under 8 units across, such
+  as dots, and over a third of the canvas, such as coats of paper, are left
+  out, and so are text and `<use>`. Real pictures put at most 3 shapes on
+  one spot, such as a brush stroke laid in three tones or a sketchy box
+  drawn three times.
 - **One endless tag.** A tag runs past 3,000 characters (real ones stay
   under about 1,500).
 - **Nothing drawn.** It writes 16,000 characters with nothing drawn,
@@ -340,14 +352,17 @@ signs of it:
 
 A dense whiteboard once kept the model in `<defs>` for 2 minutes 40
 seconds, writing the same note over and over under a new `id`, with
-nothing drawn; the copy check now stops it 2,500 characters in.
+nothing drawn; the copy check now stops it 2,500 characters in. A live run
+once drew the same few small boxes over and over until someone stopped it;
+the same-spot check now stops it 37 seconds sooner, at the sixth pass over
+one of them.
 
 The driver then cuts the SVG back to just before the trouble and has the
 model carry on from there with that SVG as the start of its answer, 0.3
-hotter each time. After a loop one copy stays. A cut inside `<defs>` closes
-it, so the model has to draw next; when nothing gets drawn there, the cut
-goes before the first child that copies an earlier one, or else after the
-last whole child. When nothing gets drawn elsewhere, the cut goes back to
+hotter each time. After copies or the same spot drawn again, one copy
+stays. A cut inside `<defs>` closes it, so the model has to draw next; when
+nothing gets drawn there, the cut goes before the first child that copies
+an earlier one, or else after the last whole child. When nothing gets drawn elsewhere, the cut goes back to
 just after the last thing drawn. After two retries it stops the drawing.
 
 **Placement.** The drawing gets the picture's size and goes to its right,
@@ -391,7 +406,7 @@ src/
   shared/              driver ⇄ webview protocol, icons
   lib/svg/             streaming SVG parser and scene reader
   lib/draw/            stroke planning, hatching, geometry, elements,
-                       the watch for a stuck model
+                       the watch for a stuck model and the ink it compares
   lib/                 placement, fp and guard helpers
 scripts/               marketplace check, preview server, icons, render
 assets/icon.png        the app icon's source artwork (256 px, under the

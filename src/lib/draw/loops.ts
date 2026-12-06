@@ -1,19 +1,20 @@
 /**
  * Watches the model's SVG for the ruts it falls into: writing the same
- * elements over and over, one tag without end, or writing on and on with
- * nothing drawn. Each rut says where to cut the SVG so the model can carry
- * on from before it.
+ * elements over and over, drawing the same spot over and over, one tag
+ * without end, or writing on and on with nothing drawn. Each rut says where
+ * to cut the SVG so the model can carry on from before it.
  */
 
 import { DRAWABLE, NOT_RENDERED } from "../svg/document.ts";
-import { length } from "../svg/shapes.ts";
-import { parseViewBox } from "../svg/transform.ts";
+import { length, SHAPE_ELEMENTS } from "../svg/shapes.ts";
+import { fitViewBox, IDENTITY, multiply, parseTransform, parseViewBox, translate, type Matrix } from "../svg/transform.ts";
 import { createXmlTokenizer, type XmlEvent } from "../svg/xml.ts";
+import { inkOf, sameInk, type Ink, type InkGrid } from "./ink.ts";
 
 export type Rut = {
-    /** The same elements over and over, one tag without end, or writing with nothing drawn. */
-    kind: "repeat" | "runaway" | "stall";
-    /** For a repeat, the opening tag of the copy that showed it. */
+    /** The same elements over and over, the same spot drawn over and over, one tag without end, or writing with nothing drawn. */
+    kind: "repeat" | "redraw" | "runaway" | "stall";
+    /** For a repeat or a redraw, the opening tag of the element that showed it. */
     tag: string | null;
     /** Where to cut the SVG: everything from here on goes. */
     at: number;
@@ -52,6 +53,28 @@ const STALL = 16000;
 const RUNAWAY_TAG = 3000;
 /** The canvas size the model usually draws on; numbers one unit apart on it count as the same. */
 const USUAL_CANVAS = 1024;
+/**
+ * Drawn elements looked at for redraws, and how many of them on one spot
+ * make a loop: the newest and five of the eleven before it. Real pictures
+ * have up to 3, such as a brush stroke laid in three tones.
+ */
+const SPOT_WINDOW = 12;
+const SPOT_LIMIT = 6;
+/** How much of each other's ink two shapes must lie on for one to be the other drawn again. */
+const SPOT_SHARE = 0.8;
+/**
+ * Ink goes on a grid of cells this many units wide on a 1024 canvas. Ink
+ * within a cell of other ink is on it, which forgives a unit or two of jitter.
+ */
+const INK_CELL = 2;
+/**
+ * The sizes of shape looked at for redraws: from 8 units across on a 1024
+ * canvas, as smaller marks such as dots can't be told apart on the grid, up
+ * to a third of the canvas, as backgrounds and paper are often laid in
+ * several coats.
+ */
+const SPOT_SMALLEST = 8;
+const SPOT_LARGEST = 1 / 3;
 
 /** Attributes that only name an element: copies that differ only in these are still copies. */
 const NAMES = new Set(["id", "xml:id", "class", "name", "data-name", "inkscape:label"]);
@@ -86,6 +109,9 @@ type Frame = {
     /** For a container never drawn: where its last finished child ends, and where its first child that copies an earlier element starts. */
     lastChild: number;
     firstCopy: number;
+    attrs: Record<string, string>;
+    /** Every transform from the root down to it, its own included. */
+    matrix: Matrix;
 };
 
 const shape = (attrs: Record<string, string>, numbers: number[]) => {
@@ -135,6 +161,15 @@ const canvasSize = (attrs: Record<string, string>) => {
     return (box ? Math.max(box.width, box.height) : Math.max(length(attrs.width), length(attrs.height))) || USUAL_CANVAS;
 };
 
+/** The transform an element adds, a nested `<svg>`'s place and `viewBox` included, as in the drawing. */
+const ownMatrix = (name: string, attrs: Record<string, string>): Matrix => {
+    const own = parseTransform(attrs.transform);
+    if (name !== "svg") return own;
+    const [x, y, width, height] = [length(attrs.x), length(attrs.y), length(attrs.width), length(attrs.height)];
+    const box = parseViewBox(attrs.viewBox);
+    return multiply(own, box && width > 0 && height > 0 ? fitViewBox(box, { x, y, width, height }) : translate(x, y));
+};
+
 /** The SVG to carry on from after `rut`: cut back, then out of any `<defs>` it was stuck in. */
 export const resume = (svg: string, rut: Rut): string => (rut.close ? svg.slice(0, rut.at).trimEnd() + rut.close : svg.slice(0, rut.at));
 
@@ -150,6 +185,8 @@ export const createLoopGuard = (): LoopGuard => {
     const stack: Frame[] = [];
     let root: Frame | null = null;
     let hair = 1;
+    let grid: InkGrid = { size: INK_CELL, x: 0, y: 0 };
+    let spotSizes = { smallest: SPOT_SMALLEST, largest: USUAL_CANVAS * SPOT_LARGEST };
     let fed = 0;
     let rut: Rut | null = null;
     /** Elements finished lately, oldest first, and the same filed by key. */
@@ -159,6 +196,8 @@ export const createLoopGuard = (): LoopGuard => {
     let runFrom: Frame | null = null;
     /** Where the stall clock starts: the end of the last element drawn, or of `<defs>`. */
     let stallFrom = 0;
+    /** The elements drawn just before, oldest first, with their ink when it is a shape's that can be compared. */
+    const drawn: { frame: Frame; ink: Ink | null }[] = [];
 
     const remember = (f: Frame) => {
         recent.push(f);
@@ -172,7 +211,7 @@ export const createLoopGuard = (): LoopGuard => {
         if (list.length === 0) byKey.delete(old.key);
     };
 
-    const repeat = (cut: Frame, last: Frame): Rut => ({ kind: "repeat", tag: last.raw, at: cut.at, close: closing(cut.parent) });
+    const repeat = (cut: Frame, last: Frame, kind: Rut["kind"] = "repeat"): Rut => ({ kind, tag: last.raw, at: cut.at, close: closing(cut.parent) });
 
     /** Counts a finished element against those before it; a rut if that makes a loop. */
     const count = (f: Frame): Rut | null => {
@@ -191,6 +230,20 @@ export const createLoopGuard = (): LoopGuard => {
         return f.end - runFrom.at >= COPY_RUN ? repeat(runFrom, f) : null;
     };
 
+    /**
+     * Compares a drawn element with those drawn just before it; a rut once
+     * it and enough of them trace the same lines. The cut keeps the first of
+     * them and goes before the second.
+     */
+    const redrawn = (f: Frame): Rut | null => {
+        const ink = SHAPE_ELEMENTS.has(f.name) ? inkOf(f.name, f.attrs, f.matrix, grid, spotSizes) : null;
+        const same: Frame[] = [];
+        if (ink) for (const d of drawn) if (d.ink && sameInk(ink, d.ink, SPOT_SHARE, grid)) same.push(d.frame);
+        drawn.push({ frame: f, ink });
+        if (drawn.length >= SPOT_WINDOW) drawn.shift();
+        return same.length + 1 >= SPOT_LIMIT ? repeat(lift(same[1], same[0].end), f, "redraw") : null;
+    };
+
     const close = (f: Frame, end: number): Rut | null => {
         f.end = end;
         f.markup += "</>";
@@ -203,7 +256,8 @@ export const createLoopGuard = (): LoopGuard => {
             parent.markup += f.markup;
             for (const n of f.markupNumbers) parent.markupNumbers.push(n);
         }
-        return COMPOUND.has(parent.name) || f.name === "defs" ? null : count(f);
+        if (COMPOUND.has(parent.name) || f.name === "defs") return null;
+        return count(f) ?? (DRAWABLE.has(f.name) && !f.hidden ? redrawn(f) : null);
     };
 
     const open = ({ name, raw, attrs, at, end }: Extract<XmlEvent, { kind: "open" }>): Frame => {
@@ -228,6 +282,9 @@ export const createLoopGuard = (): LoopGuard => {
             numbers: [],
             lastChild: end,
             firstCopy: -1,
+            attrs,
+            // The root's own place on the board doesn't matter: ink is compared in its units.
+            matrix: parent ? multiply(parent.matrix, ownMatrix(name, attrs)) : IDENTITY,
         };
     };
 
@@ -265,7 +322,11 @@ export const createLoopGuard = (): LoopGuard => {
             const frame = open(event);
             if (!root) {
                 root = frame;
-                hair = canvasSize(event.attrs) / USUAL_CANVAS;
+                const canvas = canvasSize(event.attrs);
+                hair = canvas / USUAL_CANVAS;
+                const box = parseViewBox(event.attrs.viewBox);
+                grid = { size: INK_CELL * hair, x: box?.x ?? 0, y: box?.y ?? 0 };
+                spotSizes = { smallest: SPOT_SMALLEST * hair, largest: SPOT_LARGEST * canvas };
                 stallFrom = event.end;
             }
             if (!event.selfClosing) stack.push(frame);
