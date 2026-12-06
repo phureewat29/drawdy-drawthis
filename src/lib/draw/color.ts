@@ -24,9 +24,11 @@ export const BOARD_COLOR: Record<BoardTheme, string> = { light: "#ffffff", dark:
 /** A colour to draw with, and how much of it: greys are ink at part strength. */
 export type Pen = { color: string; alpha: number };
 
-type Lab = { L: number; a: number; b: number };
+/** A colour in OKLab: lightness 0..1, and two axes of hue whose length is its chroma. */
+export type Lab = { L: number; a: number; b: number };
 
-const toLinear = (c: number) => {
+/** Linear light, 0..1, from an sRGB byte. */
+export const toLinear = (c: number): number => {
     const v = c / 255;
     return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
 };
@@ -38,9 +40,8 @@ const toByte = (v: number) => {
 
 const hex2 = (n: number) => n.toString(16).padStart(2, "0");
 
-/** OKLab, from sRGB bytes. */
-const oklab = (r8: number, g8: number, b8: number): Lab => {
-    const [r, g, b] = [toLinear(r8), toLinear(g8), toLinear(b8)];
+/** OKLab, from linear sRGB (channels may run past 1). */
+export const oklabLinear = (r: number, g: number, b: number): Lab => {
     const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
     const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
     const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
@@ -51,8 +52,11 @@ const oklab = (r8: number, g8: number, b8: number): Lab => {
     };
 };
 
+/** OKLab, from sRGB bytes. */
+const oklab = (r8: number, g8: number, b8: number): Lab => oklabLinear(toLinear(r8), toLinear(g8), toLinear(b8));
+
 /** Linear sRGB from OKLab; channels may fall outside 0..1. */
-const linearRgb = ({ L, a, b }: Lab): [number, number, number] => {
+export const linearRgb = ({ L, a, b }: Lab): [number, number, number] => {
     const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
     const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
     const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
@@ -66,7 +70,7 @@ const linearRgb = ({ L, a, b }: Lab): [number, number, number] => {
 const inGamut = (rgb: readonly number[]) => rgb.every((v) => v >= -1e-4 && v <= 1 + 1e-4);
 
 /** The colour at this OKLab point, giving up chroma (never hue or lightness) to stay in sRGB. */
-const toHex = (lab: Lab): string => {
+export const hexOfLab = (lab: Lab): string => {
     let rgb = linearRgb(lab);
     if (!inGamut(rgb)) {
         let lo = 0;
@@ -81,13 +85,20 @@ const toHex = (lab: Lab): string => {
     return `#${rgb.map((v) => hex2(toByte(v))).join("")}`;
 };
 
-const labOf = (color: string): Lab | null => {
+/** A CSS colour in OKLab, or null if it doesn't parse. */
+export const labOf = (color: string): Lab | null => {
     const c = parseColor(color);
     return c ? oklab(c.r, c.g, c.b) : null;
 };
 
 /** Below this OKLCH chroma a colour reads as grey. */
 const NEUTRAL_CHROMA = 0.035;
+/** Whether a colour reads as grey or black, and so is drawn in adaptive ink. */
+export const isGrey = (color: string): boolean => {
+    const lab = labOf(color);
+    return lab !== null && Math.hypot(lab.a, lab.b) < NEUTRAL_CHROMA;
+};
+
 /** Paper, a page or a whiteboard: at least this light (OKLab), no more colourful, and this much lighter than what it lies on. */
 const PAPER = { lightness: 0.78, chroma: 0.08, lift: 0.1 } as const;
 /** ADAPTIVE_INK's own sRGB value on a light board (about #1c1d20). */
@@ -122,7 +133,7 @@ export const legible = (color: string, theme: BoardTheme): string => {
         if (L <= knee) return color;
         L = knee + ((Math.min(1, L) - knee) / (1 - knee)) * (ceiling - knee);
     }
-    return toHex({ ...lab, L });
+    return hexOfLab({ ...lab, L });
 };
 
 const value = (c: { r: number; g: number; b: number }) => (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) / 255;

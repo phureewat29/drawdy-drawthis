@@ -1,3 +1,4 @@
+import { PHOTO_SIDE, type Photo } from "../lib/draw/photo.ts";
 import type { Rect } from "../lib/place.ts";
 import type { Crop, SelectionInfo } from "../shared/protocol.ts";
 import type { Ddp } from "./ddp.ts";
@@ -61,4 +62,36 @@ export const readSource = async (ddp: Ddp): Promise<Source | null> => {
     if (!rect || rect.width < 1 || rect.height < 1) return null;
     const { png } = await ddp.call("command:scene:capture-screenshot", { area: rect });
     return { ids, rect, image: png, crop: null };
+};
+
+/**
+ * The source's pixels as the model sees them (cropped, flattened onto
+ * white), at most PHOTO_SIDE on the long side, for pens to take the photo's
+ * colours. Null where it doesn't decode here (an SVG, no OffscreenCanvas in
+ * this runtime): the drawing then keeps the model's colours.
+ */
+export const readPhoto = async ({ image, crop }: Pick<Source, "image" | "crop">): Promise<Photo | null> => {
+    if (typeof createImageBitmap !== "function" || typeof OffscreenCanvas !== "function") return null;
+    try {
+        const bitmap = await createImageBitmap(image);
+        try {
+            const [x0, y0] = crop?.topLeft ?? [0, 0];
+            const [x1, y1] = crop?.bottomRight ?? [1, 1];
+            const [sx, sy] = [x0 * bitmap.width, y0 * bitmap.height];
+            const [sw, sh] = [Math.max(1, (x1 - x0) * bitmap.width), Math.max(1, (y1 - y0) * bitmap.height)];
+            const fit = Math.min(1, PHOTO_SIDE / Math.max(sw, sh));
+            const [width, height] = [Math.max(1, Math.round(sw * fit)), Math.max(1, Math.round(sh * fit))];
+            const ctx = new OffscreenCanvas(width, height).getContext("2d", { willReadFrequently: true });
+            if (!ctx) return null;
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(0, 0, width, height);
+            ctx.imageSmoothingQuality = "high";
+            ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, width, height);
+            return { width, height, data: ctx.getImageData(0, 0, width, height).data };
+        } finally {
+            bitmap.close();
+        }
+    } catch {
+        return null;
+    }
 };

@@ -9,7 +9,7 @@
  */
 
 import type { Dash, Paint, Primitive, ShapePrimitive } from "../svg/scene.ts";
-import { chroma, difference, isPaperOn, over, penFor, type BoardTheme } from "./color.ts";
+import { chroma, difference, isPaperOn, over, penFor, type BoardTheme, type Pen } from "./color.ts";
 import {
     boundsOf,
     clipPolygon,
@@ -67,6 +67,12 @@ export type PlanOptions = {
      * list come out the same size. Without it, each text takes its own.
      */
     textScale?: (fontSize: number, wanted: number) => number;
+    /**
+     * Pens the source photo picks for this primitive's paints (see
+     * `photo.ts`), keyed by paint. They change only the colour: what is
+     * drawn, and how, is still judged by the model's colours.
+     */
+    pens?: ReadonlyMap<Paint, Pen>;
 };
 
 export type Plan = { strokes: Stroke[]; labels: Label[] };
@@ -337,8 +343,11 @@ const isRuledLine = (points: readonly Point[], paint: Paint, options: PlanOption
 /** Corners of a spline stroke round off to about this share of its width. */
 const CORNER = 0.5;
 
+/** The pen for a paint: the photo's, if it picked one, else the model's colour made legible. */
+const pickPen = (paint: Paint, options: PlanOptions): Pen => options.pens?.get(paint) ?? penFor(paint.color, options.theme, options.surface);
+
 const strokeFrom = (points: Point[], paint: Paint, width: number, dash: Dash, options: PlanOptions, fade = 1): Stroke => {
-    const pen = penFor(paint.color, options.theme, options.surface);
+    const pen = pickPen(paint, options);
     return {
         points: forSpline(points, Math.max(0.25, width * CORNER)),
         color: pen.color,
@@ -492,7 +501,7 @@ const pictureWidth = (p: Extract<Primitive, { kind: "text" }>): number =>
 const FIT = { min: 0.7 } as const;
 
 const penOf = (paint: Paint, options: PlanOptions) => {
-    const pen = penFor(paint.color, options.theme, options.surface);
+    const pen = pickPen(paint, options);
     return { color: pen.color, opacity: Math.min(1, paint.alpha) * pen.alpha };
 };
 

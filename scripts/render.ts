@@ -3,12 +3,16 @@
  * the sketcher in random chunks, then renders the original and the drawing
  * side by side as one PNG, and prints stroke counts.
  *
- * Usage: node scripts/render.ts <out-dir> <file.svg>... [--theme dark|light] [--aspect 1.5] [--font Handwriting.ttf]
+ * Usage: node scripts/render.ts <out-dir> <file.svg>... [--theme dark|light] [--aspect 1.5] [--photo source.jpg] [--font Handwriting.ttf]
  *
- * `--aspect` is the source picture's width over its height (default 1). The
- * model often draws a wide or tall picture on a square canvas; with the
- * aspect given, the frame takes the picture's shape and the bars are cut,
- * as on the board.
+ * `--aspect` is the source picture's width over its height (default 1, or
+ * the photo's). The model often draws a wide or tall picture on a square
+ * canvas; with the aspect given, the frame takes the picture's shape and
+ * the bars are cut, as on the board.
+ *
+ * `--photo` takes the picture the SVG was drawn from (PNG or JPEG). Pens
+ * then take their colours from its ink, sampled exactly as the extension
+ * samples it, and the preview shows the photo in place of the SVG.
  *
  * `--font` takes Drawdy's handwriting font file, so labels show at the
  * widths they take on the board; without it they use Comic Sans.
@@ -18,6 +22,7 @@ import { Resvg } from "@resvg/resvg-js";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { BOARD_COLOR } from "../src/lib/draw/color.ts";
+import { PHOTO_SIDE, type Photo } from "../src/lib/draw/photo.ts";
 import { ADAPTIVE_INK, type Label, type Stroke } from "../src/lib/draw/plan.ts";
 import { createSketcher } from "../src/lib/draw/sketcher.ts";
 
@@ -27,14 +32,36 @@ const flag = (name: string, fallback: string) => {
     return at >= 0 ? args.splice(at, 2)[1] : fallback;
 };
 const theme = flag("theme", "dark");
-const aspect = Number(flag("aspect", "1")) || 1;
+const aspectFlag = Number(flag("aspect", ""));
+const photoFile = flag("photo", "");
 const font = flag("font", "");
 const [outDir, ...files] = args;
 if (!outDir || files.length === 0) {
-    console.error("usage: node scripts/render.ts <out-dir> <file.svg>... [--theme dark|light] [--aspect 1.5] [--font Handwriting.ttf]");
+    console.error("usage: node scripts/render.ts <out-dir> <file.svg>... [--theme dark|light] [--aspect 1.5] [--photo source.jpg] [--font Handwriting.ttf]");
     process.exit(1);
 }
 mkdirSync(outDir, { recursive: true });
+
+/**
+ * The photo as the driver reads it: at most PHOTO_SIDE on its long side,
+ * flattened onto white. Node has no canvas, so resvg decodes it from an
+ * SVG that shows just the image.
+ */
+const loadPhoto = (file: string) => {
+    const bytes = readFileSync(file);
+    const mime = /\.png$/i.test(file) ? "image/png" : "image/jpeg";
+    const href = `data:${mime};base64,${bytes.toString("base64")}`;
+    // With no size of its own, the SVG takes the image's.
+    const natural = new Resvg(`<svg xmlns="http://www.w3.org/2000/svg"><image href="${href}"/></svg>`);
+    const [w, h] = [natural.width, natural.height];
+    const side = Math.max(1, Math.round(w * Math.min(1, PHOTO_SIDE / Math.max(w, h))));
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><image width="${w}" height="${h}" href="${href}"/></svg>`;
+    const image = new Resvg(svg, { background: "white", fitTo: { mode: "width", value: side } }).render();
+    const photo: Photo = { width: image.width, height: image.height, data: image.pixels };
+    return { href, aspect: w / h, photo };
+};
+const source = photoFile ? loadPhoto(photoFile) : null;
+const aspect = aspectFlag || source?.aspect || 1;
 
 const FRAME = { x: 0, y: 0, width: aspect >= 1 ? 600 : 600 * aspect, height: aspect >= 1 ? 600 / aspect : 600 };
 const BOARD = BOARD_COLOR[theme === "light" ? "light" : "dark"];
@@ -57,7 +84,7 @@ const labelSvg = (l: Label) => {
 
 /** Feeds text in random 1..40 character chunks, like streamed tokens. */
 const streamed = (text: string) => {
-    const sketcher = createSketcher({ frame: FRAME, theme: theme === "light" ? "light" : "dark" });
+    const sketcher = createSketcher({ frame: FRAME, theme: theme === "light" ? "light" : "dark", photo: source?.photo });
     const strokes: Stroke[] = [];
     const labels: Label[] = [];
     let seed = 7;
@@ -75,15 +102,20 @@ const streamed = (text: string) => {
 };
 
 for (const file of files) {
-    const source = readFileSync(file, "utf8");
+    const text = readFileSync(file, "utf8");
     const panels: string[] = [];
     const counts: string[] = [];
-    // The original, fitted into the same frame for comparison.
-    const original = Buffer.from(source).toString("base64");
-    // With an aspect, a square canvas loses its bars, as on the board.
-    const fit = aspect === 1 ? "meet" : "slice";
-    panels.push(`<image x="0" y="0" width="${FRAME.width}" height="${FRAME.height}" href="data:image/svg+xml;base64,${original}" preserveAspectRatio="xMidYMid ${fit}"/>`);
-    const r = streamed(source);
+    if (source) {
+        // The photo it was drawn from, filling the frame as on the board.
+        panels.push(`<image x="0" y="0" width="${FRAME.width}" height="${FRAME.height}" href="${source.href}" preserveAspectRatio="none"/>`);
+    } else {
+        // The original, fitted into the same frame for comparison.
+        const original = Buffer.from(text).toString("base64");
+        // With an aspect, a square canvas loses its bars, as on the board.
+        const fit = aspect === 1 ? "meet" : "slice";
+        panels.push(`<image x="0" y="0" width="${FRAME.width}" height="${FRAME.height}" href="data:image/svg+xml;base64,${original}" preserveAspectRatio="xMidYMid ${fit}"/>`);
+    }
+    const r = streamed(text);
     const points = r.strokes.reduce((s, st) => s + st.points.length, 0);
     counts.push(`${r.strokes.length} strokes, ${points} pts, ${r.labels.length} labels, ${r.ms.toFixed(0)} ms${r.repeating ? " (REPEATING)" : ""}`);
     panels.push(`<g transform="translate(620 0)">${r.strokes.map(strokeSvg).join("")}${r.labels.map(labelSvg).join("")}</g>`);

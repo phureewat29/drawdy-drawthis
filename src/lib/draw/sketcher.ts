@@ -9,6 +9,7 @@ import { createSceneReader } from "../svg/scene.ts";
 import { length } from "../svg/shapes.ts";
 import { fitViewBox, parseViewBox, type Matrix, type ViewBox } from "../svg/transform.ts";
 import type { Rect } from "./geometry.ts";
+import { createPhotoInk, type Photo, type PhotoInk } from "./photo.ts";
 import { clearOf, inkOf, penUnit, planPrimitive, restates, sheetOf, surfaceOf, WHITE_PAPER, type BoardTheme, type Ink, type Label, type Plan, type Sheet, type Stroke } from "./plan.ts";
 
 export type SketchOptions = {
@@ -16,6 +17,8 @@ export type SketchOptions = {
     frame: Rect;
     /** The board's theme: pens are picked to read on it. */
     theme: BoardTheme;
+    /** The picture itself, cropped as it shows: pens take its ink's colours where it shows them clearly. */
+    photo?: Photo | null;
 };
 
 export type Sketcher = {
@@ -95,6 +98,7 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
     let rootMatrix: Matrix | null = null;
     let drawing: Rect | null = null;
     let reader: ReturnType<typeof createSceneReader> | null = null;
+    let photoInk: PhotoInk | null = null;
     let count = 0;
     /** What the picture is drawn on so far: its paper until it paints a surface of its own. */
     let surface = WHITE_PAPER;
@@ -114,6 +118,8 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
             rootMatrix,
             tolerance: TOLERANCE * penUnit(drawing),
         });
+        // The model's canvas is the whole picture, so the photo maps onto the drawing's area.
+        photoInk = options.photo ? createPhotoInk(options.photo, drawing) : null;
     });
 
     const signature = (node: SvgNode) => node.raw + (node.name === "text" ? JSON.stringify(node.children.map((c) => c.text)) : "");
@@ -155,7 +161,8 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
             const lines: Label[] = [];
             for (const primitive of reader.primitivesOf(node)) {
                 // A surface is drawn against the one beneath it; what follows sits on it.
-                const plan = planPrimitive(primitive, count, { theme: options.theme, frame: area, surface, sheets, textScale });
+                const pens = photoInk?.pensFor(primitive, options.theme, surface);
+                const plan = planPrimitive(primitive, count, { theme: options.theme, frame: area, surface, sheets, textScale, pens });
                 const sheet = sheetOf(primitive, area, surface);
                 if (sheet) sheets.push(sheet);
                 surface = surfaceOf(primitive, area, surface) ?? surface;

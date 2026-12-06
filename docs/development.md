@@ -188,6 +188,30 @@ shapes are down within about 5.
    to 0.6, which gives the darkest pens 3:1 contrast, the WCAG minimum for
    graphics; on the light board lightness above 0.62 is squeezed into 0.62
    to 0.82.
+
+   Pens take the picture's own colours where it shows them clearly
+   (`src/lib/draw/photo.ts`): the model often writes a coloured chart in
+   grey, or black writing in blue. The driver decodes the picture, cropped
+   as it shows, at most 1,024 pixels on the long side, and the drawing's
+   area maps onto it point for point. For each line, label and small solid
+   mark, the sketcher reads the pixels it covers (along a line, inside a
+   label's box, inside a mark) and the background just around them. It
+   balances that background to white, so a blue or yellow whiteboard and
+   dim light don't pass for colour: paper and whiteboards become full
+   white, other backgrounds lose only a little of their tint. Ink is
+   whatever stands 0.06 apart from the background in OKLab, or three times
+   the background's own grain if that is more. Each ink pixel votes for
+   black or grey, or for its hue. The model's colour is the first guess:
+   if a quarter of the ink has its hue, the photo picks only the shade.
+   Otherwise one colour needs 60% of the ink to win. The pen takes the
+   median of the strongest tenth of the winning pixels, so a faded marker
+   still reads as its colour, made legible as above. Clear black ink on
+   paper turns a clearly coloured guess into adaptive ink; on a coloured
+   area, dark ink may be shading, so the guess stays. The model's colour
+   also stays where the photo shows too little ink, mixed colours or a
+   busy background, and for big fills and surfaces, which the photo is too
+   mixed to judge. If the picture doesn't decode (an SVG, or no
+   `OffscreenCanvas`), every pen keeps the model's colour.
 6. Each line of a `<text>` becomes its own handwriting text element, at
    its own place. The model writes a wrapped note as one `<text>` with a
    tspan for each line. A tspan that sets its own `y`, or its `x` with a
@@ -244,9 +268,13 @@ then frames both.
 through the sketcher in random chunks and renders the original beside the
 drawing as PNGs, with stroke counts and timings. Add `--theme light` as
 needed, and `--aspect 1.5` for a 3:2 source, so a square canvas is cut to
-the picture as on the board. On 87 sample outputs of the model, a drawing
-takes a median of 4 ms to plan (35 ms at most) and needs a median of 330
-strokes (2,400 at most).
+the picture as on the board. Add `--photo source.jpg` to take pen colours
+from the source picture as the extension does; it shows on the left in
+place of the SVG and sets the aspect. On 87 sample outputs of the model, a
+drawing takes a median of 4 ms to plan (35 ms at most) and needs a median
+of 330 strokes (2,400 at most). Reading the photo adds 10 to 20 ms to a
+drawing (about 35 ms the first time, before the code warms up), spread
+over the drawing as the model writes.
 
 ## Development
 
@@ -301,6 +329,9 @@ step.
 - Fills are drawn as strokes: Drawdy's freehand strokes have no fill.
 - Colours are picked for the theme at the moment of drawing. Greys and
   blacks in drawings follow later theme changes; other colours do not.
+- Pens take the photo's colour only where the model's line or label lies
+  on the ink. A line the model makes up, or a label that runs across
+  several lines of writing, keeps the model's colour.
 - Rotated pictures are drawn unrotated, at their unrotated size.
 - Turned text is laid level, so long turned labels can overlap their
   neighbours.

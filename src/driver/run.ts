@@ -8,7 +8,7 @@ import type { RunInfo, Tone } from "../shared/protocol.ts";
 import { focus } from "./camera.ts";
 import { explain, type Ddp } from "./ddp.ts";
 import type { EngineClient } from "./engine-client.ts";
-import { readSource, type Source } from "./source.ts";
+import { readPhoto, readSource, type Source } from "./source.ts";
 
 export type RunnerDeps = {
     ddp: Ddp;
@@ -101,7 +101,9 @@ export const createRunner = (deps: RunnerDeps): Runner => {
             notify("Select a picture on the board first.", "info");
             return;
         }
-        const frame = placeBeside(source.rect, await obstacles(ddp, source).catch(() => []));
+        // The photo decodes while the board is searched for room.
+        const [nearby, photo] = await Promise.all([obstacles(ddp, source).catch(() => []), readPhoto(source)]);
+        const frame = placeBeside(source.rect, nearby);
         const runId = generateId();
         const tag: Tag = { groupId: generateId(), meta: { drawThis: { run: runId } } };
         let settle = () => {};
@@ -189,7 +191,7 @@ export const createRunner = (deps: RunnerDeps): Runner => {
         const generate = (prefix: string): Promise<void> =>
             engine.generate(run.generation, { image: source.image, crop: source.crop, prefix, attempt }, {
                 onStarted: () => {
-                    sketcher = createSketcher({ frame, theme: theme() });
+                    sketcher = createSketcher({ frame, theme: theme(), photo });
                     // What the model already wrote is on the board; it only
                     // brings the sketcher to where the model picks up.
                     if (prefix) sketcher.feed(prefix);
