@@ -219,4 +219,80 @@ describe("loop guard", () => {
     ])("leaves alone %s", (_, body) => {
         expect(watch(OPEN + `<g fill="none" stroke="#000">\n${body}\n</g>\n</svg>`).rut).toBeNull();
     });
+
+    /** A zigzag squiggle, as a model once wrote for every letter of a line. */
+    const zigzag = (x: number, y: number) => `<path d="M${x} ${y} ${x + 5} ${y + 4} ${x + 1} ${y + 10} ${x - 3} ${y + 6} ${x + 1} ${y + 4} ${x + 5} ${y}"/>`;
+    /** A "$" and an "e", as another wrote a heading. */
+    const dollar = (x: number) => `<path d="M${x} 157C${x - 7} 157 ${x - 8} 162 ${x - 2} 164 ${x + 4} 165 ${x + 7} 170 ${x + 3} 173 ${x} 175 ${x - 7} 173 ${x - 8} 170M${x} 157 ${x} 173M${x - 6} 167 ${x + 4} 167"/>`;
+    const e = (x: number) => `<path d="M${x - 6} 170H${x + 6}C${x + 6} 164 ${x - 6} 162 ${x - 6} 169 ${x - 6} 176 ${x + 2} 177 ${x + 6} 174"/>`;
+
+    it("catches a line of text scribbled as one squiggle over and over, and cuts before the line", () => {
+        const label = `  <text x="472" y="638" font-size="15">Decorate the page</text>\n`;
+        const row = (y: number) => Array.from({ length: 14 }, (_, i) => `    ${zigzag(560 + i * 10, y)}\n`).join("");
+        const head = OPEN + label;
+        const svg = head + `  <g fill="none" stroke="#ffa500">\n` + row(655) + row(725) + `  </g>\n</svg>`;
+        const { rut, fed } = watch(svg);
+        expect(rut?.kind).toBe("glyphs");
+        // Caught at the sixth copy.
+        expect(fed).toBeLessThan(svg.indexOf(zigzag(620, 655)));
+        expect(rut!.at).toBe(head.length + 2);
+        expect(resume(svg, rut!).endsWith(label + "  ")).toBe(true);
+    });
+
+    it("catches a heading scribbled in a couple of squiggles, and cuts before all of it", () => {
+        const heading = OPEN + `  <g fill="none" stroke="#365d91">\n    <path d="M268 195H911"/>\n`;
+        const order = "eDDeDDeDDDeDDeD";
+        const letters = [...order].map((c, i) => `    ${c === "D" ? dollar(320 + i * 16) : e(320 + i * 16)}\n`).join("");
+        const svg = heading + letters + `  </g>\n</svg>`;
+        const { rut } = watch(svg);
+        expect(rut?.kind).toBe("glyphs");
+        // The underline stays; the first squiggle, an "e", goes with the rest.
+        expect(rut!.at).toBe(heading.length + 4);
+    });
+
+    const star = (x: number, y: number) => {
+        const points = Array.from({ length: 10 }, (_, k) => {
+            const [r, a] = [k % 2 ? 3 : 8, (Math.PI * k) / 5 - Math.PI / 2];
+            return `${(x + r * Math.cos(a)).toFixed(1)} ${(y + r * Math.sin(a)).toFixed(1)}`;
+        });
+        return `<path d="M${points.join(" ")}Z" fill="#333"/>`;
+    };
+    const ticks = Array.from({ length: 24 }, (_, i) => `<path d="M${100 + i * 30} 500v6"/><path d="M${100 + i * 30} 520h12"/>`).join("");
+    const cells =
+        Array.from({ length: 12 }, (_, i) => `<rect x="100" y="${100 + i * 30}" width="20" height="20"/>`).join("") +
+        Array.from({ length: 12 }, (_, i) => `<path d="M${200 + i * 40} 100h40v20h-40Z"/><path d="M${200 + i * 40} 140h40v20h-40v-20"/>`).join("");
+    const dots =
+        Array.from({ length: 40 }, (_, i) => `<circle cx="${100 + i * 4}" cy="700" r="1"/>`).join("") +
+        Array.from({ length: 40 }, (_, i) => `<path d="M${100 + i * 4} 720h.5"/>`).join("");
+    const stars = [1, 2, 3, 4, 5].flatMap((n, g) => Array.from({ length: n }, (_, k) => star(672 + g * 60 + k * 13, 777))).join("");
+    const edges =
+        Array.from({ length: 16 }, (_, i) => `<path d="M${100 + i * 10} 300a5 5 0 0 1 10 0"/>`).join("") +
+        Array.from({ length: 16 }, (_, i) => `<path d="M${100 + i * 12} 340a5 5 0 0 1 10 0"/>`).join("") +
+        Array.from({ length: 16 }, (_, i) => `<path d="M${100 + i * 20} 380q5-6 10 0t10 0"/>`).join("") +
+        `<path d="M419 521 458 520 465 526 468 553 464 555 460 552 455 555 451 552 446 555 441 552 437 555 432 552 427 554 423 551 418 553Z"/>`;
+    const marks =
+        Array.from({ length: 16 }, (_, i) => `<path d="M${100 + i * 8} 400l6 5-6 5"/>`).join("") +
+        Array.from({ length: 16 }, (_, i) => `<path d="M${100 + i * 12} 440l8 8m0-8-8 8"/>`).join("");
+    const patterns =
+        Array.from({ length: 30 }, (_, i) => `<rect x="${100 + (i % 10) * 24 + (Math.floor(i / 10) % 2) * 12}" y="${600 + Math.floor(i / 10) * 12}" width="24" height="12"/>`).join("") +
+        Array.from({ length: 12 }, (_, i) => `<path d="M${400 + i * 16} 600h14v12h-14"/>`).join("") +
+        Array.from({ length: 12 }, (_, i) => `<path d="M${400 + i * 18} 650v-12h12v8h-6v-4"/>`).join("") +
+        Array.from({ length: 20 }, (_, i) => `<path d="M${700 + i * 6} 600l20 20"/>`).join("");
+    // Different strokes for different letters, and a word with four of one.
+    const writing =
+        Array.from({ length: 12 }, (_, i) => `<path d="M${100 + i * 20} 800c4 -${4 + i} ${8 + i} ${i} ${4} ${8 + (i % 4)}s-${i % 5} -4 ${6 + (i % 3)} -${2 + i}"/>`).join("") +
+        [..."Mississippi"].map((c, i) => (c === "s" ? `<path d="M${400 + i * 12} 800c-6 -4 -8 2 -2 4s6 6 -2 6"/>` : `<path d="M${400 + i * 12} 790v10"/>`)).join("");
+
+    it.each([
+        ["axis ticks and dashes", ticks],
+        ["a column of checkboxes and a row of table cells", cells],
+        ["dotted leaders and stippling", dots],
+        ["rating stars in groups of one to five", stars],
+        ["scalloped and wavy edges drawn bump by bump, and a torn edge", edges],
+        ["rows of arrowheads and crosses", marks],
+        ["bricks, brackets, a key pattern and hatching", patterns],
+        ["handwriting with its letters as strokes", writing],
+    ])("leaves alone %s", (_, body) => {
+        expect(watch(OPEN + `<g fill="none" stroke="#000">\n${body}\n</g>\n</svg>`).rut).toBeNull();
+    });
 });

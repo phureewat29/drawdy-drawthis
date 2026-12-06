@@ -3,9 +3,7 @@
  * unit or two off can be told from a new one.
  */
 
-import { flatten, transformSubpaths, type Polyline } from "../svg/path.ts";
-import { outlineOf } from "../svg/shapes.ts";
-import type { Matrix } from "../svg/transform.ts";
+import type { Polyline } from "../svg/path.ts";
 import type { Rect } from "./geometry.ts";
 
 /** The grid ink goes on: square cells `size` wide, counted from the canvas corner at `x`, `y`. */
@@ -26,12 +24,8 @@ const COLUMNS = 2 * REACH;
 /** A cell and the eight around it, as steps in cell numbers, nearest first. */
 const AROUND = [0, -1, 1, -COLUMNS, COLUMNS, -COLUMNS - 1, -COLUMNS + 1, COLUMNS - 1, COLUMNS + 1];
 
-/**
- * The ink of the shape element `name` drawn through `matrix`, or null when
- * it draws nothing or its larger side is outside `sizes`.
- */
-export const inkOf = (name: string, attrs: Record<string, string>, matrix: Matrix, grid: InkGrid, sizes: { smallest: number; largest: number }): Ink | null => {
-    const lines = flatten(transformSubpaths(outlineOf(name, attrs), matrix), grid.size / 2);
+/** The ink of a shape drawn as `lines`, or null when it draws nothing or its larger side is outside `sizes`. */
+export const inkOf = (lines: Polyline[], sizes: { smallest: number; largest: number }): Ink | null => {
     let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
     let length = 0;
     for (const { points, closed } of lines)

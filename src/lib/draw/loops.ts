@@ -1,20 +1,24 @@
 /**
  * Watches the model's SVG for the ruts it falls into: writing the same
- * elements over and over, drawing the same spot over and over, one tag
- * without end, or writing on and on with nothing drawn. Each rut says where
- * to cut the SVG so the model can carry on from before it.
+ * elements over and over, drawing the same spot over and over, scribbling a
+ * line of text as one squiggle over and over, one tag without end, or
+ * writing on and on with nothing drawn. Each rut says where to cut the SVG
+ * so the model can carry on from before it.
  */
 
 import { DRAWABLE, NOT_RENDERED } from "../svg/document.ts";
-import { length, SHAPE_ELEMENTS } from "../svg/shapes.ts";
-import { canvasOf, fitViewBox, IDENTITY, multiply, parseTransform, parseViewBox, translate, type Matrix } from "../svg/transform.ts";
+import { flatten, transformSubpaths } from "../svg/path.ts";
+import { length, outlineOf, SHAPE_ELEMENTS } from "../svg/shapes.ts";
+import { canvasOf, fitViewBox, IDENTITY, multiply, parseTransform, parseViewBox, translate, type Matrix, type Point } from "../svg/transform.ts";
 import { createXmlTokenizer, type XmlEvent } from "../svg/xml.ts";
+import { boundsOf, type Rect } from "./geometry.ts";
+import { glyphsOf, sameGlyph, type Glyph } from "./glyphs.ts";
 import { inkOf, sameInk, type Ink, type InkGrid } from "./ink.ts";
 
 export type Rut = {
-    /** The same elements over and over, the same spot drawn over and over, one tag without end, or writing with nothing drawn. */
-    kind: "repeat" | "redraw" | "runaway" | "stall";
-    /** For a repeat or a redraw, the opening tag of the element that showed it. */
+    /** The same elements over and over, the same spot drawn over and over, a row of one squiggle, one tag without end, or writing with nothing drawn. */
+    kind: "repeat" | "redraw" | "glyphs" | "runaway" | "stall";
+    /** For a repeat, a redraw or glyphs, the opening tag of the element that showed it. */
     tag: string | null;
     /** Where to cut the SVG: everything from here on goes. */
     at: number;
@@ -75,6 +79,26 @@ const INK_CELL = 2;
  */
 const SPOT_SMALLEST = 8;
 const SPOT_LARGEST = 1 / 3;
+/**
+ * How many copies of one squiggle along a line make a row of them written
+ * for words, among the strokes that could be letters lately. Real pictures
+ * have up to 2: rows of stars, boxes and bumps are closed or carry on one
+ * line, so they aren't letters.
+ */
+const ROW_LIMIT = 6;
+const ROW_WINDOW = 40;
+/** Elements drawn lately kept to find where a row starts. */
+const SHAPES_KEPT = 120;
+/**
+ * Letters are 5 to 48 units across on a 1024 canvas, and copies of one sit
+ * at most this many letter widths apart, middle to middle, half of them or
+ * more: packed like letters, with others between.
+ */
+const LETTER_SMALLEST = 5;
+const LETTER_LARGEST = 48;
+const ROW_PITCH = 2.5;
+/** How far, in units, each point of a copy may stray from the first, as the model's copies wander a unit or so. */
+const LETTER_SLACK = 1.5;
 
 /** Attributes that only name an element: copies that differ only in these are still copies. */
 const NAMES = new Set(["id", "xml:id", "class", "name", "data-name", "inkscape:label"]);
@@ -192,6 +216,17 @@ export const createLoopGuard = (): LoopGuard => {
     let stallFrom = 0;
     /** The elements drawn just before, oldest first, with their ink when it is a shape's that can be compared. */
     const drawn: { frame: Frame; ink: Ink | null }[] = [];
+    /** Strokes that could be letters lately, oldest first, each with the element it is in. */
+    const letters: { frame: Frame; glyph: Glyph }[] = [];
+    /**
+     * Elements drawn lately, oldest first, with the box around a shape's
+     * lines and whether each of its strokes is no bigger than a letter:
+     * where a row of squiggles is cut back to.
+     */
+    const shapes: { frame: Frame; box: Rect | null; small: boolean }[] = [];
+    /** Where the last stroke drawn ended. */
+    const pen: { at: Point | null } = { at: null };
+    let letterSizes = { smallest: LETTER_SMALLEST, largest: LETTER_LARGEST };
 
     const remember = (f: Frame) => {
         recent.push(f);
@@ -229,13 +264,70 @@ export const createLoopGuard = (): LoopGuard => {
      * it and enough of them trace the same lines. The cut keeps the first of
      * them and goes before the second.
      */
-    const redrawn = (f: Frame): Rut | null => {
-        const ink = SHAPE_ELEMENTS.has(f.name) ? inkOf(f.name, f.attrs, f.matrix, grid, spotSizes) : null;
+    const redrawn = (f: Frame, ink: Ink | null): Rut | null => {
         const same: Frame[] = [];
         if (ink) for (const d of drawn) if (d.ink && sameInk(ink, d.ink, SPOT_SHARE, grid)) same.push(d.frame);
         drawn.push({ frame: f, ink });
         if (drawn.length >= SPOT_WINDOW) drawn.shift();
         return same.length + 1 >= SPOT_LIMIT ? repeat(lift(same[1], same[0].end), f, "redraw") : null;
+    };
+
+    /**
+     * Where a row of squiggles that starts at `first` begins: back over the
+     * shapes just before it made of strokes no bigger than letters, on the
+     * same line and to its left, as they are the row's other scribbles.
+     */
+    const rowStart = (first: Frame, glyph: Glyph): Frame => {
+        let at = shapes.findIndex((s) => s.frame === first);
+        // Should the row be older than the shapes kept, the cut goes just before its first copy.
+        if (at < 0) return first;
+        const size = Math.max(glyph.box.width, glyph.box.height);
+        const [top, bottom] = [glyph.y - 2 * size, glyph.y + 2 * size];
+        while (at > 0) {
+            const { box, small } = shapes[at - 1];
+            if (!box || !small || box.y < top || box.y + box.height > bottom || box.x > glyph.box.x) break;
+            at--;
+        }
+        const before = shapes[at - 1];
+        return lift(shapes[at].frame, before ? before.frame.end : shapes[at].frame.at);
+    };
+
+    /**
+     * Looks at the strokes of a drawn shape that could be letters; a rut once
+     * one of them and enough copies of it before it sit along one line,
+     * packed like letters. The cut goes before the row, with no copy kept,
+     * so the model can write the words as text.
+     */
+    const scribbled = (f: Frame, glyphs: Glyph[]): Rut | null => {
+        for (const glyph of glyphs) {
+            const width = Math.max(glyph.box.width, glyph.box.height / 2, hair);
+            const row = [{ frame: f, glyph }];
+            for (let i = letters.length - 1; i >= 0; i--) {
+                const earlier = letters[i].glyph;
+                const onLine = Math.abs(earlier.y - glyph.y) <= 0.3 * Math.max(glyph.box.height, 2 * hair) + hair;
+                if (onLine && earlier.x < row[0].glyph.x - width / 2 && sameGlyph(glyph, earlier, LETTER_SLACK * hair)) row.unshift(letters[i]);
+            }
+            letters.push({ frame: f, glyph });
+            if (letters.length > ROW_WINDOW) letters.shift();
+            if (row.length < ROW_LIMIT) continue;
+            const pitches = row.slice(1).map((r, i) => (r.glyph.x - row[i].glyph.x) / width).sort((a, b) => a - b);
+            if (pitches[Math.floor((pitches.length - 1) / 2)] > ROW_PITCH) continue;
+            return repeat(rowStart(row[0].frame, row[0].glyph), f, "glyphs");
+        }
+        return null;
+    };
+
+    /** Looks at a drawn element's shape for redraws and rows of squiggles. */
+    const looked = (f: Frame): Rut | null => {
+        const lines = SHAPE_ELEMENTS.has(f.name) ? flatten(transformSubpaths(outlineOf(f.name, f.attrs), f.matrix), hair) : [];
+        const ink = lines.length > 0 ? inkOf(lines, spotSizes) : null;
+        const small = lines.every((l) => {
+            const b = boundsOf(l.points);
+            return !b || Math.max(b.width, b.height) <= letterSizes.largest;
+        });
+        shapes.push({ frame: f, box: ink?.box ?? boundsOf(lines.flatMap((l) => l.points)), small });
+        if (shapes.length > SHAPES_KEPT) shapes.shift();
+        return redrawn(f, ink) ?? scribbled(f, glyphsOf(lines, hair, letterSizes, pen));
     };
 
     const close = (f: Frame, end: number): Rut | null => {
@@ -251,7 +343,7 @@ export const createLoopGuard = (): LoopGuard => {
             for (const n of f.markupNumbers) parent.markupNumbers.push(n);
         }
         if (COMPOUND.has(parent.name) || f.name === "defs") return null;
-        return count(f) ?? (DRAWABLE.has(f.name) && !f.hidden ? redrawn(f) : null);
+        return count(f) ?? (DRAWABLE.has(f.name) && !f.hidden ? looked(f) : null);
     };
 
     const open = ({ name, raw, attrs, at, end }: Extract<XmlEvent, { kind: "open" }>): Frame => {
@@ -322,6 +414,7 @@ export const createLoopGuard = (): LoopGuard => {
                 hair = canvas / USUAL_CANVAS;
                 grid = { size: INK_CELL * hair, x: box.x, y: box.y };
                 spotSizes = { smallest: SPOT_SMALLEST * hair, largest: SPOT_LARGEST * canvas };
+                letterSizes = { smallest: LETTER_SMALLEST * hair, largest: LETTER_LARGEST * hair };
                 stallFrom = event.end;
             }
             if (!event.selfClosing) stack.push(frame);

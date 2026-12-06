@@ -321,7 +321,7 @@ shapes are down within about 5.
 7. The driver adds strokes in batches every 350 ms, grouped by one
    `groupId` and tagged in `meta.drawThis`. Each batch is one undo step.
 
-The model sometimes gets stuck. `src/lib/draw/loops.ts` watches for four
+The model sometimes gets stuck. `src/lib/draw/loops.ts` watches for five
 signs of it:
 
 - **Copies.** It writes 8 copies of one element in its last 60, or 2,000
@@ -344,6 +344,19 @@ signs of it:
   out, and so are text and `<use>`. Real pictures put at most 3 shapes on
   one spot, such as a brush stroke laid in three tones or a sketchy box
   drawn three times.
+- **A row of one squiggle.** Six copies of one small pen stroke sit along a
+  line, packed like letters: a line of text written as one squiggle over and
+  over instead of words. `src/lib/draw/glyphs.ts` picks out the strokes that
+  could be letters: open, 5 to 48 units across, turning at least 240° all
+  told, neither straight nor all square, and not starting where the last
+  stroke ended. Two strokes are copies when nine in ten points of each lie
+  within 1.5 units of the other once their boxes line up. Copies count when
+  they sit on one line, each to the right of the last, and half of them or
+  more sit no further than 2.5 letter widths from the copy before. So rating
+  stars, checkboxes and bricks pass, as they are closed; so do ticks,
+  crosses and arrowheads, as they are straight or turn too little, and
+  scalloped edges, as each bump starts where the last ended. Real pictures
+  have at most 2 copies of a stroke along a line.
 - **One endless tag.** A tag runs past 3,000 characters (real ones stay
   under about 1,500).
 - **Nothing drawn.** It writes 16,000 characters with nothing drawn,
@@ -357,15 +370,20 @@ seconds, writing the same note over and over under a new `id`, with
 nothing drawn; the copy check now stops it 2,500 characters in. A live run
 once drew the same few small boxes over and over until someone stopped it;
 the same-spot check now stops it 37 seconds sooner, at the sixth pass over
-one of them.
+one of them. Other live runs wrote a heading as a row of "$" shapes, and
+whole lines as one zigzag over and over; the squiggle check stops them 18
+and 45 seconds before someone did.
 
 The driver then cuts the SVG back to just before the trouble and has the
 model carry on from there with that SVG as the start of its answer, 0.3
 hotter each time. After copies or the same spot drawn again, one copy
-stays. A cut inside `<defs>` closes it, so the model has to draw next; when
-nothing gets drawn there, the cut goes before the first child that copies
-an earlier one, or else after the last whole child. When nothing gets drawn elsewhere, the cut goes back to
-just after the last thing drawn. After two retries it stops the drawing.
+stays. A row of squiggles goes whole, with any small strokes just before it
+on the same line, so the model can write the words as text. A cut inside
+`<defs>` closes it, so the model has to draw next; when nothing gets drawn
+there, the cut goes before the first child that copies an earlier one, or
+else after the last whole child. When nothing gets drawn elsewhere, the cut
+goes back to just after the last thing drawn. After two retries it stops
+the drawing.
 
 **Placement.** The drawing gets the picture's size and goes to its right,
 top-aligned, with a gap of 8% of the picture's size. Anything in the way
@@ -408,7 +426,8 @@ src/
   shared/              driver ⇄ webview protocol, icons
   lib/svg/             streaming SVG parser and scene reader
   lib/draw/            stroke planning, hatching, geometry, elements,
-                       the watch for a stuck model and the ink it compares
+                       the watch for a stuck model and the ink and letters
+                       it compares
   lib/                 placement, fp and guard helpers
 scripts/               marketplace check, preview server, icons, render
 assets/icon.png        the app icon's source artwork (256 px, under the
