@@ -8,6 +8,7 @@ const shape = (over: Partial<Extract<FeedEvent, { kind: "shape" }>> = {}): FeedE
     tag: "path",
     how: null,
     strokes: 3,
+    forms: [],
     pens: [ADAPTIVE_INK],
     ...over,
 });
@@ -22,6 +23,9 @@ describe("feed lines", () => {
         [shape(), "svg", "path → 3 strokes, ink"],
         [shape({ tag: "rect", how: "hatch", strokes: 12, pens: ["#e0a030"] }), "svg", "rect → 12 strokes hatched, #e0a030"],
         [shape({ how: "solid", strokes: 1, pens: [ADAPTIVE_INK, "#2054b4"] }), "svg", "path → 1 stroke solid, ink+#2054b4"],
+        [shape({ strokes: 1, forms: ["box"] }), "svg", "path → box, ink"],
+        [shape({ tag: "rect", how: "hatch", strokes: 13, forms: ["box"], pens: ["#e0a030"] }), "svg", "rect → box + 12 strokes hatched, #e0a030"],
+        [shape({ strokes: 1, forms: ["arrow"], pens: ["#2054b4"] }), "svg", "path → arrow, #2054b4"],
         [shape({ tag: "rect", how: "surface", strokes: 0, pens: [] }), "skip", "rect: the surface"],
         [shape({ tag: "line", how: "ruling", strokes: 0, pens: [] }), "skip", "line: a ruled line"],
         [shape({ strokes: 0, pens: [] }), "skip", "path: nothing to draw"],

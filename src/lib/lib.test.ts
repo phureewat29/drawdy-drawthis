@@ -35,6 +35,37 @@ describe("elements", () => {
         });
     });
 
+    it("makes the board's own box, ellipse and arrow for a stroke with a form", () => {
+        const stroke = { points: [[0, 0], [10, 0]] as [number, number][], color: "#2054b4", width: 2.345, opacity: 1, dash: "dashed" as const };
+        expect(strokeElement({ ...stroke, form: { kind: "box", bounds: { x: 10, y: 20, width: 30.456, height: 40 }, radius: 0 } }, "b", tag)).toMatchObject({
+            type: "shape",
+            componentType: "rect",
+            x: 10,
+            y: 20,
+            width: 30.46,
+            height: 40,
+            strokeColor: "#2054b4",
+            fillColor: "transparent",
+            strokeWidth: 2.35,
+            strokeDash: "dashed",
+            cornerRadius: 0,
+            roughness: 1,
+            groupId: "g1",
+            meta: tag.meta,
+        });
+        expect(strokeElement({ ...stroke, form: { kind: "ellipse", bounds: { x: 0, y: 0, width: 50, height: 20 } } }, "e", tag)).toMatchObject({ type: "shape", componentType: "circle", width: 50, height: 20 });
+        expect(strokeElement({ ...stroke, form: { kind: "arrow", points: [[0, 0], [50, 10], [100, 0]] } }, "a", tag)).toMatchObject({
+            type: "arrow",
+            from: [0, 0],
+            to: [100, 0],
+            bend: [[50, 10]],
+            color: "#2054b4",
+            strokeDash: "dashed",
+            groupId: "g1",
+        });
+        expect(strokeElement({ ...stroke, form: { kind: "arrow", points: [[0, 0], [100, 0]] } }, "a", tag)).not.toHaveProperty("bend");
+    });
+
     it("keeps a centred label centred when it widens the box", () => {
         const el = labelElement(
             { x: 100, y: 50, width: 80, text: "Hi", fontSize: 16, color: "#000", modelColor: "#000", opacity: 1, align: "center" },

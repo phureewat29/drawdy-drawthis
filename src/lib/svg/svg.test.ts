@@ -337,6 +337,19 @@ describe("streaming document", () => {
         expect(fills[2]).toEqual({ color: "#53652a", alpha: 1 });
         expect(fills[1]?.alpha).toBeLessThan(0.5);
     });
+    it("places a marker's shapes at the line's end, marked as a marker's", () => {
+        const stream = createSvgStream();
+        const nodes = stream.feed(
+            `<svg viewBox="0 0 100 100"><defs><marker id="head" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse">` +
+                `<path d="M1 1 8 5 1 9" fill="none" stroke="#6c8cbd"/></marker></defs><path d="M10 50H90" fill="none" stroke="#6c8cbd" marker-end="url(#head)"/></svg>`
+        );
+        const reader = createSceneReader({ byId: stream.byId, rules: stream.rules, rootMatrix: IDENTITY, tolerance: 0.5 });
+        const [line, head] = reader.primitivesOf(nodes[0]) as ShapePrimitive[];
+        expect(line.marker).toBeUndefined();
+        expect(head.marker).toBe(true);
+        expect(head.outline[0].points[1]).toEqual([90, 50]);
+    });
+
     it("applies <style> rules: over attributes, under the style attribute", () => {
         const stream = createSvgStream();
         const nodes = stream.feed(

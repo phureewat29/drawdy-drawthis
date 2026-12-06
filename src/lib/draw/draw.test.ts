@@ -248,6 +248,29 @@ describe("plan", () => {
         expect(planPrimitive(shape("#dbe9f7", square(100, 100, 200), "#000000"), 0, ON_PAPER()).strokes).toHaveLength(1);
     });
 
+    it("draws a box, an ellipse and an arrow as the board's own, and the rest freehand", () => {
+        const lines = (outline: { points: Point[]; closed: boolean }[]) => ({
+            kind: "shape" as const,
+            outline,
+            fill: null,
+            fillRule: "nonzero" as const,
+            stroke: { paint: { color: "#000000", alpha: 1 }, width: 2, dash: "solid" as const },
+        });
+        const formsOf = (outline: { points: Point[]; closed: boolean }[]) => planPrimitive(lines(outline), 0, ON_PAPER()).strokes.map((st) => st.form?.kind ?? "freehand");
+        // A box's outline goes on as a box, the hatching inside it freehand.
+        expect(planPrimitive(shape("#dbe9f7", square(100, 100, 200)), 0, ON_PAPER()).strokes[0].form).toEqual({ kind: "box", bounds: { x: 100, y: 100, width: 200, height: 200 }, radius: 0 });
+        const hatched = planPrimitive(shape("#cc0000", square(100, 100, 200)), 0, ON_PAPER()).strokes;
+        expect(hatched.filter((st) => st.form).length).toBe(1);
+        expect(hatched.length).toBeGreaterThan(1);
+        const circle = Array.from({ length: 40 }, (_, i): Point => [300 + 50 * Math.cos((i * Math.PI) / 20), 300 + 50 * Math.sin((i * Math.PI) / 20)]);
+        expect(formsOf([{ points: circle, closed: true }])).toEqual(["ellipse"]);
+        // A shaft and its head: one arrow, the head the board's own.
+        expect(formsOf([{ points: [[100, 300], [400, 300]], closed: false }, { points: [[370, 285], [400, 300], [370, 315]], closed: false }])).toEqual(["arrow"]);
+        // A box cut by the drawing's edge, and a zigzag, stay freehand.
+        expect(formsOf([{ points: square(500, 100, 200), closed: true }]).every((kind) => kind === "freehand")).toBe(true);
+        expect(formsOf([{ points: [[100, 100], [150, 200], [200, 100], [250, 200]], closed: false }])).toEqual(["freehand"]);
+    });
+
     it("draws a hatch pattern as hatching at its own slant, with no edge the picture never drew", () => {
         const hatched = { ...shape("#ef3c32", square(100, 100, 200)), fill: { color: "#ef3c32", alpha: 1, hatch: { angle: 131, spacing: 12 } } };
         const strokes = planPrimitive(hatched, 0, ON_PAPER()).strokes;

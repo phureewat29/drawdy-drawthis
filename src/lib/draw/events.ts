@@ -7,6 +7,7 @@
  */
 
 import type { Primitive, ShapePrimitive } from "../svg/scene.ts";
+import type { FormKind } from "./forms.ts";
 import type { Rut } from "./loops.ts";
 import type { Label, PlanHow, Stroke } from "./plan.ts";
 
@@ -20,8 +21,8 @@ export type SketchEvent =
     | { kind: "canvas"; canvas: Size; board: Size }
     /** A `<style>` sheet closed, bringing the rules so far to `rules`. */
     | { kind: "styles"; rules: number }
-    /** A shape read and planned: what the planner made of it, the strokes kept, and their pens. */
-    | { kind: "shape"; tag: string; how: PlanHow | null; strokes: number; pens: string[] }
+    /** A shape read and planned: what the planner made of it, the strokes kept, the board's own forms among them, and their pens. */
+    | { kind: "shape"; tag: string; how: PlanHow | null; strokes: number; forms: FormKind[]; pens: string[] }
     /** An element that draws nothing, such as a `<use>` of a shape never made. */
     | { kind: "blank"; tag: string }
     /** A line of text placed as a label, at the size it is placed at. */
@@ -86,6 +87,7 @@ export const shapeEvent = (tag: string, how: PlanHow | null, strokes: readonly S
     tag,
     how,
     strokes: strokes.length,
+    forms: strokes.flatMap((s) => (s.form ? [s.form.kind] : [])),
     pens: [...new Set(strokes.map((s) => s.color))].slice(0, MAX_PENS),
 });
 

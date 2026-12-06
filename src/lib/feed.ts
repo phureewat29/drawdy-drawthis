@@ -135,10 +135,16 @@ const engineLine = (state: EngineState): { kind: FeedKind; text: string } | null
     }
 };
 
+/** What a shape became: the board's own forms by name, then its freehand strokes. */
+const madeOf = (e: Extract<SketchEvent, { kind: "shape" }>) => {
+    const freehand = e.strokes - e.forms.length;
+    return [...e.forms, ...(freehand > 0 ? [plural(freehand, "stroke")] : [])].join(" + ");
+};
+
 const shapeLine = (e: Extract<SketchEvent, { kind: "shape" }>): { kind: FeedKind; text: string } =>
     e.strokes === 0
         ? { kind: "skip", text: `${e.tag}: ${e.how ? LEFT_OUT[e.how] : "nothing to draw"}` }
-        : { kind: "svg", text: `${e.tag} → ${plural(e.strokes, "stroke")}${e.how ? DRAWN_AS[e.how] : ""}, ${e.pens.map(pen).join("+")}` };
+        : { kind: "svg", text: `${e.tag} → ${madeOf(e)}${e.how ? DRAWN_AS[e.how] : ""}, ${e.pens.map(pen).join("+")}` };
 
 const FIT = { kept: "", moved: " moved", shrunk: " shrunk", paragraph: " in paragraph" } as const;
 

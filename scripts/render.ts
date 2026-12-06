@@ -82,10 +82,29 @@ const INK = theme === "dark" ? "#ececef" : "#2a2a2e";
 const escape = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
 const pointList = (points: readonly (readonly [number, number])[]) => points.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+/** An arrowhead as Drawdy draws one: two barbs 30° off the line, 30% of its length long, 12 at most. */
+const arrowHead = (points: readonly (readonly [number, number])[]) => {
+    const [from, to] = [points[points.length - 2], points[points.length - 1]];
+    const length = Math.hypot(to[0] - points[0][0], to[1] - points[0][1]);
+    const size = Math.min(12, Math.max(2, 0.3 * length));
+    const angle = Math.atan2(to[1] - from[1], to[0] - from[0]);
+    const barb = (turn: number): [number, number] => [to[0] - size * Math.cos(angle + turn), to[1] - size * Math.sin(angle + turn)];
+    return [barb(-Math.PI / 6), to, barb(Math.PI / 6)];
+};
 const strokeSvg = (s: Stroke) => {
     const color = s.color === ADAPTIVE_INK ? INK : s.color;
     const dash = s.dash === "dashed" ? ` stroke-dasharray="${s.width * 4} ${s.width * 3}"` : s.dash === "dotted" ? ` stroke-dasharray="0.1 ${s.width * 2}"` : "";
     const pen = `fill="none" stroke="${color}" stroke-width="${s.width.toFixed(2)}" stroke-opacity="${s.opacity.toFixed(2)}" stroke-linecap="round" stroke-linejoin="round"${dash}`;
+    const form = s.form;
+    if (form?.kind === "box") {
+        const b = form.bounds;
+        return `<rect x="${b.x.toFixed(1)}" y="${b.y.toFixed(1)}" width="${b.width.toFixed(1)}" height="${b.height.toFixed(1)}" rx="${form.radius.toFixed(1)}" ${pen}/>`;
+    }
+    if (form?.kind === "ellipse") {
+        const b = form.bounds;
+        return `<ellipse cx="${(b.x + b.width / 2).toFixed(1)}" cy="${(b.y + b.height / 2).toFixed(1)}" rx="${(b.width / 2).toFixed(1)}" ry="${(b.height / 2).toFixed(1)}" ${pen}/>`;
+    }
+    if (form?.kind === "arrow") return `<polyline points="${pointList(form.points)}" ${pen}/><polyline points="${pointList(arrowHead(form.points))}" ${pen}/>`;
     return `<polyline points="${pointList(s.points)}" ${pen}/>`;
 };
 
@@ -140,7 +159,8 @@ for (const file of files) {
     }
     const r = streamed(text);
     const points = r.strokes.reduce((s, st) => s + st.points.length, 0);
-    counts.push(`${r.strokes.length} strokes, ${points} pts, ${r.labels.length} labels, ${r.ms.toFixed(0)} ms${r.rut ? ` (${r.rut.kind.toUpperCase()} at ${r.rut.at})` : ""}`);
+    const forms = (["box", "ellipse", "arrow"] as const).map((kind) => `${r.strokes.filter((st) => st.form?.kind === kind).length} ${kind}`).join(" ");
+    counts.push(`${r.strokes.length} strokes (${forms}), ${points} pts, ${r.labels.length} labels, ${r.ms.toFixed(0)} ms${r.rut ? ` (${r.rut.kind.toUpperCase()} at ${r.rut.at})` : ""}`);
     panels.push(`<g transform="translate(620 0)">${r.strokes.map(strokeSvg).join("")}${r.labels.map(labelSvg).join("")}</g>`);
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${2 * 620 - 20}" height="600"><rect x="620" width="600" height="600" fill="${BOARD}"/>${panels.join("")}</svg>`;
     const name = basename(file, ".svg");

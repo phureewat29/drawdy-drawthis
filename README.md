@@ -9,7 +9,8 @@ the free whiteboard where people and AI draw together.
 Take a photo of the whiteboard after a meeting, or of a page in your
 notebook, and put it on your Drawdy board. Draw This! draws it again beside
 the photo, one stroke at a time, while you watch. Lines become pen strokes
-you can move and recolour, and words become text you can edit.
+you can move and recolour, boxes, circles and arrows become Drawdy's own,
+and words become text you can edit.
 
 <p align="center"><img src=".github/assets/demo.gif" width="480" alt="A photo of a whiteboard about 10X content is selected on a Drawdy board and Draw This! is pressed. Its title, checklist, mind maps and chart are drawn again beside it, stroke by stroke, while the panel logs each step."></p>
 
@@ -40,7 +41,8 @@ far. **Remove** takes the drawing off the board.
 ### Strokes you can move, words you can edit
 
 Every line is an ordinary Drawdy pen stroke: move it, recolour it or erase
-it. Every word is text, so double-click one
+it. Boxes, circles and arrows become Drawdy's own, so you can resize a box
+or point an arrow somewhere else. Every word is text, so double-click one
 to fix it. A note written over
 several lines keeps its lines and the space between them. Raised and
 lowered numbers stay that way, as in x² or H₂O, and CAD symbols such as ⌀

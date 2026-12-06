@@ -257,6 +257,28 @@ shapes are down within about 5.
    the same pen comes out 0.8 to 1.8 times as wide. A spline runs a curve
    through every point and would swing wide at sharp corners, so
    `forSpline` adds points there to hold it to the line.
+
+   A box, an ellipse or an arrow goes on as the board's own shape or arrow
+   (`forms.ts`), which moves, resizes and restyles as one, drawn as rough
+   as Drawdy's own tools draw them. A closed line of four corners is a box
+   when its sides run within 12° of level and upright in turn, and the box
+   sits where they run on average: hand-drawn boxes lean (the On-Page
+   board's "#1" box leans 8°), while a trapezoid or a parallelogram leans
+   15° or more. A curved closed line is an ellipse, or a box with rounded
+   corners, when it keeps within 12% of its shorter side of the clean form
+   all the way round (one pen width at least, four at most). Rounded
+   corners take 30% of the shorter side at most, and a line that turns
+   more than 50° at a corner is no ellipse, so a hexagon stays as drawn. An
+   arrow is a shaft and two barbs at one end, one either side, each 15° to
+   75° off the shaft and no longer than 60% of it, meeting within a
+   quarter of the shaft's length of its end: one live drawing put its head
+   22% past it. A head drawn as a marker joins its line first
+   (`withHeads`) when it is in the line's pen, or both are grey or black.
+   A head at each end, or a shaft with a corner sharper than 45°, stays as
+   drawn: Drawdy's arrow has one head and would round the corner off. So
+   does a box the drawing's edge cuts. Across 52 saved drawings this found
+   953 boxes, 136 ellipses and 46 arrows; a live drawing of the heating
+   diagram put 20 boxes and 3 ellipses on the board.
 5. Colours (`src/lib/draw/color.ts`) depend on the board's theme, read from
    the driver's styling when a drawing starts. Every grey and black becomes
    Drawdy's adaptive ink (`oklch(0.25 0.005 260)`), dark on a light board

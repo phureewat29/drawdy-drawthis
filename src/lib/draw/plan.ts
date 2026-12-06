@@ -24,12 +24,13 @@ import {
     type Point,
     type Rect,
 } from "./geometry.ts";
+import { arrowOf, closedFormOf, type Form } from "./forms.ts";
 import { hatch } from "./hatch.ts";
 
 export { ADAPTIVE_INK, WHITE_PAPER, type BoardTheme } from "./color.ts";
 
-/** A freehand line on the board. */
-export type Stroke = { points: Point[]; color: string; width: number; opacity: number; dash: Dash };
+/** A line on the board: freehand along `points`, or, with a `form`, as the board's own box, ellipse or arrow (see `forms.ts`). */
+export type Stroke = { points: Point[]; color: string; width: number; opacity: number; dash: Dash; form?: Form };
 
 export type Label = {
     /** Top-left corner of the text box. */
@@ -389,11 +390,16 @@ const strokeFrom = (points: Point[], paint: Paint, width: number, dash: Dash, op
     };
 };
 
-/** A stroke along a run of an outline or a line; null when it simplifies to a point. */
+/** A stroke along a run of an outline or a line, as the board's own box or ellipse when it draws one; null when it simplifies to a point. */
 const runStroke = (run: readonly Point[], paint: Paint, width: number, dash: Dash, options: PlanOptions): Stroke | null => {
     const points = simplify(run, PEN.simplify * penUnit(options.frame));
-    return points.length < 2 ? null : strokeFrom(points, paint, width, dash, options);
+    if (points.length < 2) return null;
+    const stroke = strokeFrom(points, paint, width, dash, options);
+    const form = closedFormOf(run, width);
+    return form ? { ...stroke, form } : stroke;
 };
+
+const insideRect = ([x, y]: Point, r: Rect) => x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height;
 
 const planShape = (shape: ShapePrimitive, index: number, options: PlanOptions): Stroke[] => {
     const { frame, surface } = options;
@@ -508,6 +514,14 @@ const planShape = (shape: ShapePrimitive, index: number, options: PlanOptions): 
         const width = lineWidth(stroke.width, frame);
         const lines = shape.outline.filter((line) => line.closed || !isRuledLine(line.points, stroke.paint, options));
         if (lines.length < shape.outline.length) note("ruling");
+        const arrow = arrowOf(
+            lines.map((line) => line.points),
+            width
+        );
+        if (arrow && arrow.points.every((p) => insideRect(p, frame))) {
+            strokes.push({ ...strokeFrom(arrow.points, stroke.paint, width, stroke.dash, options), form: arrow });
+            return strokes;
+        }
         for (const line of lines) {
             const pts = line.closed && line.points.length > 2 ? [...line.points, line.points[0]] : line.points;
             for (const run of clipPolyline(pts, frame)) {

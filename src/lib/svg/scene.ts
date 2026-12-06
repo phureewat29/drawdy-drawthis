@@ -53,6 +53,8 @@ export type ShapePrimitive = {
     stroke: { paint: Paint; width: number; dash: Dash } | null;
     /** Set when the stroke is ink the SVG never coloured (see `uncolouredLine`). */
     uncoloured?: true;
+    /** Set on a marker's shapes, drawn at a line's end: an arrow's head, say. */
+    marker?: true;
 };
 
 export type TextPrimitive = {
@@ -368,7 +370,7 @@ export const createSceneReader = (ctx: SceneContext) => {
                 multiply(rotate(angle), multiply(scale(units), multiply(translate(-ref[0], -ref[1]), fit)))
             );
             const markerStyle = cascade(DEFAULT_STYLE, declared(marker));
-            return marker.children.flatMap((c) => renderNode(c, markerStyle, placed, depth + 1));
+            return marker.children.flatMap((c) => renderNode(c, markerStyle, placed, depth + 1)).map((p): Primitive => (p.kind === "shape" ? { ...p, marker: true } : p));
         };
         const startPoints = first?.points;
         const endPoints = last?.points;

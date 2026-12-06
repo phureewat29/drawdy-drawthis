@@ -37,6 +37,9 @@
   colour clearly, the drawing takes it.
 - Even pen widths. Pens grow gently with the picture's size, and a stroke
   keeps its width from end to end.
+- Boxes, circles and arrows go on the board as Drawdy's own shapes and
+  arrows, so they move, resize and restyle as one. A hand-drawn box that
+  leans a little still counts.
 - When the model goes round in circles, even with a new name on each copy,
   keeps drawing over the same spot, even inside one long line, scribbles a
   line of text as one squiggle over and over, or writes on with nothing to

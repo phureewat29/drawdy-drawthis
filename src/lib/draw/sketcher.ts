@@ -8,6 +8,7 @@ import { createSvgStream } from "../svg/document.ts";
 import { createSceneReader, type Primitive } from "../svg/scene.ts";
 import { canvasOf, fitViewBox, type Matrix, type ViewBox } from "../svg/transform.ts";
 import type { Reading } from "../read/reading.ts";
+import { withHeads } from "./forms.ts";
 import { lineEvents, photoEvent, ranOnEvent, readEvent, shapeEvent, sizeOf, tagName, type SketchEvent } from "./events.ts";
 import type { Rect } from "./geometry.ts";
 import { createLettering, type Judgement, type Lettering, type Place } from "./lettering.ts";
@@ -255,7 +256,7 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
             const sizes: number[] = [];
             /** This element's strokes, judged together as writing or not. */
             const made: Stroke[] = [];
-            const primitives = reader.primitivesOf(node);
+            const primitives = withHeads(reader.primitivesOf(node));
             if (primitives.length === 0) emit?.({ kind: "blank", tag: node.name });
             for (const drawn of primitives) {
                 const found = ownOf(drawn, node.name, area);
