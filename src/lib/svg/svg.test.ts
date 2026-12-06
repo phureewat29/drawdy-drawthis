@@ -1,12 +1,15 @@
 import { describe, expect, it } from "@jest/globals";
 import { parseColor, toHex } from "./color.ts";
-import { createSvgStream, textContent } from "./document.ts";
+import { createSvgStream, textLines, type SvgNode } from "./document.ts";
 import { flatten, parsePath } from "./path.ts";
 import { createSceneReader, gradientAverage, type ShapePrimitive } from "./scene.ts";
 import { outlineOf } from "./shapes.ts";
 import { cascade, DEFAULT_STYLE } from "./style.ts";
 import { apply, fitViewBox, IDENTITY, parseTransform } from "./transform.ts";
 import { createXmlTokenizer } from "./xml.ts";
+
+/** The words of a `<text>`, one string per line, at the default font size. */
+const textContent = (node: SvgNode) => textLines(node, () => 16).map((l) => l.text).join(" | ");
 
 /** Feeds `text` one character at a time, collecting every event. */
 const tokenizeByChar = (text: string) => {
@@ -148,8 +151,58 @@ describe("streaming document", () => {
         expect(text(`H<tspan baseline-shift="sub">2</tspan>O`)).toBe("H₂O");
         expect(text(`φ47<tspan baseline-shift="sub" font-size="10">H7</tspan>`)).toBe("φ47H7");
         expect(text(`10<tspan style="baseline-shift: super; font-size: 8px">-3</tspan> m`)).toBe("10⁻³ m");
-        // Lines moved down with dy are lines, not subscripts.
-        expect(text(`<tspan x="0" dy="0">first line</tspan><tspan x="0" dy="1.2em">second</tspan>`)).toBe("first line second");
+        // Set by its own y, a little above the line.
+        expect(text(`x<tspan y="14" font-size="10">2</tspan> + 1`)).toBe("x² + 1");
+        // A slip of the pen is neither.
+        expect(text(`Total <tspan y="21" font-size="16">2024</tspan>`)).toBe("Total 2024");
+        expect(text(`Total<tspan x="60" y="22" font-size="16">2024</tspan>`)).toBe("Total 2024");
+    });
+
+    it("splits a wrapped note into its lines, each with its own words and baseline", () => {
+        const lines = (svg: string) => textLines(createSvgStream().feed(`<svg>${svg}</svg>`)[0], () => 15);
+        // The OCR text runs the lines together; each line keeps its tspan's words.
+        const note = lines(
+            `<text x="47" y="440" data-ocr="Considerably different in scope and detail">\n` +
+                `<tspan x="47" y="440">Considerably different in</tspan>\n<tspan x="49" y="457">scope and detail</tspan>\n</text>`
+        );
+        expect(note).toEqual([
+            { text: "Considerably different in", x: 47, y: 440, fontSize: 15 },
+            { text: "scope and detail", x: 49, y: 457, fontSize: 15 },
+        ]);
+        // A line moved down an em with dy, back to its x.
+        const moved = lines(`<text x="10" y="20">first line<tspan x="10" dy="1.2em">second</tspan></text>`);
+        expect(moved.map((l) => [l.text, l.x, l.y])).toEqual([
+            ["first line", 10, 20],
+            ["second", 10, 38],
+        ]);
+        // Raised and lowered text inside each line stays on its line.
+        const formulas = lines(
+            `<text><tspan x="0" y="20">E = mc<tspan dy="-6" font-size="10">2</tspan></tspan>` +
+                `<tspan x="0" y="40">H<tspan dy="4" font-size="10">2</tspan><tspan dy="-4">O is water</tspan></tspan></text>`
+        );
+        expect(formulas.map((l) => [l.text, l.y])).toEqual([
+            ["E = mc²", 20],
+            ["H₂O is water", 40],
+        ]);
+        // A tspan moved along the same baseline is part of the line.
+        expect(lines(`<text x="0" y="20">Total<tspan x="60">12</tspan></text>`).map((l) => l.text)).toEqual(["Total 12"]);
+        // One line keeps the model's OCR text, and the text's textLength.
+        expect(lines(`<text x="5" y="9" textLength="40" data-ocr="H₂O">H<tspan>2</tspan>O</text>`)).toEqual([{ text: "H₂O", x: 5, y: 9, fontSize: 15, textLength: 40 }]);
+    });
+
+    it("places each line of a wrapped note at its own baseline on the board", () => {
+        const stream = createSvgStream();
+        const [node] = stream.feed(
+            `<svg viewBox="0 0 100 100"><g font-size="10" transform="scale(2)"><text x="5" y="20" data-ocr="one two">` +
+                `<tspan x="5" y="20">one</tspan><tspan x="5" y="32" font-size="8">two</tspan></text></g></svg>`
+        );
+        const reader = createSceneReader({ byId: stream.byId, rootMatrix: IDENTITY, tolerance: 0.5 });
+        const lines = reader.primitivesOf(node).map((p) => (p.kind === "text" ? [p.text, p.x, p.y, p.fontSize] : []));
+        // Each line takes the size its own tspan sets.
+        expect(lines).toEqual([
+            ["one", 10, 40, 20],
+            ["two", 10, 64, 16],
+        ]);
     });
 
     it("writes a CAD drawing's symbol codes as the symbols", () => {

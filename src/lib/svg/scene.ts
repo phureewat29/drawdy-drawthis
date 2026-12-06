@@ -6,7 +6,7 @@
  */
 
 import { mix, toHex, type Rgba } from "./color.ts";
-import { isRendered, textContent, type SvgNode } from "./document.ts";
+import { isRendered, textLines, type SvgNode } from "./document.ts";
 import { flatten, transformSubpaths, type Polyline } from "./path.ts";
 import { length, outlineOf, SHAPE_ELEMENTS } from "./shapes.ts";
 import {
@@ -24,7 +24,6 @@ import {
     IDENTITY,
     meanScale,
     multiply,
-    parseNumbers,
     parseTransform,
     parseViewBox,
     rotate,
@@ -300,33 +299,36 @@ export const createSceneReader = (ctx: SceneContext) => {
         ];
     };
 
+    /** One text primitive per line, each at its own baseline: wrapped notes stay wrapped. */
     const textPrimitive = (node: SvgNode, style: ComputedStyle, m: Matrix): Primitive[] => {
-        const text = textContent(node);
-        if (!text) return [];
-        const firstSpan = node.children.find((c) => c.name === "tspan");
-        const x = parseNumbers(node.attrs.x ?? firstSpan?.attrs.x ?? "0")[0] ?? 0;
-        const y = parseNumbers(node.attrs.y ?? firstSpan?.attrs.y ?? "0")[0] ?? 0;
-        const dy = parseNumbers(node.attrs.dy ?? "")[0] ?? 0;
         const paint = resolvePaint(style.fill, style, style.fillOpacity, ctx.byId);
         if (!paint) return [];
-        const [bx, by] = apply(m, [x, y + dy]);
+        // A tspan's font size cascades from the text's, as rendered here (a `use` may restyle it).
+        const styles = new Map<SvgNode, ComputedStyle>([[node, style]]);
+        const styleOf = (n: SvgNode): ComputedStyle => {
+            const hit = styles.get(n);
+            if (hit) return hit;
+            const own = cascade(n.parent ? styleOf(n.parent) : style, declared(n));
+            styles.set(n, own);
+            return own;
+        };
         const scale = meanScale(m);
-        const textLength = parseFloat(node.attrs.textLength ?? firstSpan?.attrs.textLength ?? "");
-        return [
-            {
+        return textLines(node, (n) => styleOf(n).fontSize).map((line): Primitive => {
+            const [x, y] = apply(m, [line.x, line.y]);
+            return {
                 kind: "text",
-                x: bx,
-                y: by,
-                text,
-                fontSize: style.fontSize * scale,
+                x,
+                y,
+                text: line.text,
+                fontSize: line.fontSize * scale,
                 paint,
                 anchor: style.textAnchor,
                 bold: style.fontWeight >= 600,
                 angle: Math.atan2(m[1], m[0]),
-                ...(textLength > 0 ? { textLength: textLength * scale } : {}),
+                ...(line.textLength ? { textLength: line.textLength * scale } : {}),
                 letterSpacing: inheritedNumber(node, "letter-spacing") * scale,
-            },
-        ];
+            };
+        });
     };
 
     const useInstance = (node: SvgNode, style: ComputedStyle, m: Matrix, depth: number): Primitive[] => {

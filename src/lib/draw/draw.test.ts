@@ -429,6 +429,58 @@ describe("sketcher", () => {
         expect(a.x + a.width).toBeLessThan(b.x);
     });
 
+    it("writes a wrapped note line by line, lined up and the same size", () => {
+        const sketcher = createSketcher({ frame: FRAME, theme: "light" });
+        // Lines 0.9 em apart: the board's taller letters touch, but a note's lines never push each other.
+        const { labels } = sketcher.feed(
+            `<svg viewBox="0 0 600 600"><text x="100" y="300" font-size="20" data-ocr="Considerably different in scope and detail">` +
+                `<tspan x="100" y="300">Considerably different in</tspan><tspan x="100" y="318">scope and detail</tspan></text></svg>`
+        );
+        expect(labels.map((l) => l.text)).toEqual(["Considerably different in", "scope and detail"]);
+        const [first, second] = labels;
+        expect(second.fontSize).toBe(first.fontSize);
+        expect(second.x).toBe(100);
+        expect(first.x).toBe(100);
+        expect(second.y - first.y).toBeCloseTo(18, 5);
+    });
+
+    it("moves or shrinks a note's lines together to clear a label", () => {
+        const sketcher = createSketcher({ frame: FRAME, theme: "light" });
+        // The note's second line runs into a word already written beside it.
+        const { labels } = sketcher.feed(
+            `<svg viewBox="0 0 600 600"><text x="250" y="325" font-size="20">Notes</text>` +
+                `<text x="100" y="300" font-size="20"><tspan x="100" y="300">Considerably</tspan><tspan x="100" y="325">scope and detail</tspan></text></svg>`
+        );
+        const [word, first, second] = labels;
+        expect(second.x + second.width).toBeLessThan(word.x);
+        expect(second.x).toBeCloseTo(first.x, 5);
+        expect(second.fontSize).toBeCloseTo(first.fontSize, 5);
+    });
+
+    it("leaves out words the model writes again over words it already wrote", () => {
+        const sketcher = createSketcher({ frame: FRAME, theme: "light" });
+        // A note, then the same note read again a little off, as separate texts.
+        const { labels } = sketcher.feed(
+            `<svg viewBox="0 0 600 600"><g font-size="15"><text x="100" y="300"><tspan x="100" y="300">what ones</tspan><tspan x="100" y="316">are outliers</tspan>` +
+                `<tspan x="100" y="332">across major ratings sites compared</tspan></text>` +
+                `<text x="103" y="298" font-size="13">what one</text><text x="101" y="331">across major ratings sites are considered</text>` +
+                `<text x="300" y="300">Budget</text></g></svg>`
+        );
+        expect(labels.map((l) => l.text)).toEqual(["what ones", "are outliers", "across major ratings sites compared", "Budget"]);
+    });
+
+    it("keeps close neighbours that are not the same words again", () => {
+        const sketcher = createSketcher({ frame: FRAME, theme: "light" });
+        // A list written line by line 0.66 em apart, a superscript and a degree sign as their own small texts.
+        const list = ["1. Buy milk and eggs", "2. Call the plumber", "3. Pay the rent today", "4. Book the venue"];
+        const { labels } = sketcher.feed(
+            `<svg viewBox="0 0 600 600"><g font-size="16">${list.map((item, i) => `<text x="20" y="${40 + 10.5 * i}">${item}</text>`).join("")}` +
+                `<text x="420" y="40" font-size="24">x</text><text x="433" y="30" font-size="14">2</text>` +
+                `<text x="420" y="120" font-size="40">19</text><text x="465" y="102" font-size="14">°C</text></g></svg>`
+        );
+        expect(labels.map((l) => l.text)).toEqual([...list, "x", "2", "19", "°C"]);
+    });
+
     it("writes the same words in the same place once", () => {
         const sketcher = createSketcher({ frame: FRAME, theme: "light" });
         const { labels } = sketcher.feed(

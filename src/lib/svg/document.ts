@@ -112,33 +112,102 @@ const CAD_SYMBOLS: Record<string, string> = {
 
 const cadSymbols = (text: string) => text.replace(/<([A-Z]+-[A-Z]+)>/g, (code, name: string) => CAD_SYMBOLS[name] ?? code);
 
-/** Text of a `<text>` element: its own and its tspans', whitespace collapsed, CAD codes as their symbols. */
-export const textContent = (node: SvgNode): string => cadSymbols(rawText(node));
+/**
+ * One line of a `<text>`: its words, and where its baseline starts, in the
+ * text's own user space. `textLength` is the room the picture fits the line
+ * to, when it says.
+ */
+export type TextLine = { text: string; x: number; y: number; fontSize: number; textLength?: number };
 
-const rawText = (node: SvgNode): string => {
-    const own = node.attrs["data-ocr"];
-    if (own) return own.trim();
-    const parts: string[] = [];
-    // `dy` moves the baseline for everything after it; a tspan with its own `x` starts a new line.
-    let drift = 0;
-    const walk = (n: SvgNode, small: boolean) => {
-        for (const c of n.children) {
+/**
+ * How far, in ems of the line, the baseline must move to start a new line
+ * (`line`, for a tspan that sets its own `x` or `y`) or to raise or lower a
+ * smaller tspan within one (`script`). Raised and lowered text moves about
+ * half an em; lines of writing sit about an em apart or more.
+ */
+const BASELINE = { line: 0.7, script: 0.1 } as const;
+
+/**
+ * About how far a picture's font advances per character, in ems. Used only
+ * to place a line that sets its own baseline but not its `x`, which SVG
+ * starts where the text before it ended.
+ */
+const ADVANCE = 0.55;
+
+/** The first value of a position attribute (`x`, `dy`...), with `em` taken as `fontSize`; null if unset. */
+const coordinate = (value: string | undefined, fontSize: number): number | null => {
+    const token = value?.trim().split(/[\s,]+/)[0];
+    const n = parseFloat(token ?? "");
+    if (!Number.isFinite(n)) return null;
+    return token!.endsWith("em") ? n * fontSize : n;
+};
+
+const setsFontSize = (n: SvgNode) => n.attrs["font-size"] !== undefined || /font-size/.test(n.attrs.style ?? "");
+
+/**
+ * The lines of a `<text>` element, in order: each tspan that sets its own
+ * `y`, or `x` with a `dy`, and so moves the baseline a line or more, starts
+ * a new one, as models write wrapped notes. Whitespace is collapsed and CAD
+ * codes become their symbols. Text on one line keeps the model's OCR text
+ * (`data-ocr`) when it has one; over several lines that is just the lines
+ * joined, so each line keeps its own words. `sizeOf` gives an element's
+ * font size, in user units.
+ */
+export const textLines = (node: SvgNode, sizeOf: (n: SvgNode) => number): TextLine[] => {
+    type Open = { parts: string[]; x: number; y: number; fontSize: number; textLength?: number };
+    const lines: Open[] = [];
+    let line: Open | null = null;
+    // Where the next character goes, as SVG moves it: `dx` and `dy` last past the tspan that sets them.
+    const pen = { x: 0, y: 0 };
+    // The element that last set a position: a line it starts takes its size and textLength.
+    let opener = node;
+    // What raised and lowered text is measured from: the line's baseline, or a fresh start along it.
+    let base = 0;
+    const visit = (el: SvgNode, small: boolean) => {
+        const size = sizeOf(el);
+        const [x, y] = [coordinate(el.attrs.x, size), coordinate(el.attrs.y, size)];
+        pen.x = (x ?? pen.x) + (coordinate(el.attrs.dx, size) ?? 0);
+        pen.y = (y ?? pen.y) + (coordinate(el.attrs.dy, size) ?? 0);
+        if (x !== null || y !== null) {
+            opener = el;
+            if (line && Math.abs(pen.y - line.y) >= BASELINE.line * line.fontSize) line = null;
+            else if (line && x !== null) {
+                // Moved along the same line (a column, a fresh start): a space keeps the words apart.
+                line.parts.push(" ");
+                base = pen.y;
+            }
+        }
+        for (const c of el.children) {
             if (c.name === TEXT_RUN) {
-                const shift = baselineShift(n) || (small ? Math.sign(drift) : 0);
-                parts.push(n !== node && shift !== 0 ? script(c.text, shift < 0) : c.text);
-            } else if (TEXTUAL.has(c.name)) {
-                if (c.attrs.x !== undefined || c.attrs.y !== undefined) {
-                    // A new line: a space keeps its first word off the last line's.
-                    drift = 0;
-                    if (parts.length > 0) parts.push(" ");
+                if (!line && c.text.trim() === "") continue;
+                if (!line) {
+                    const length = parseFloat(opener.attrs.textLength ?? "");
+                    line = { parts: [], x: pen.x, y: pen.y, fontSize: sizeOf(opener), ...(length > 0 ? { textLength: length } : {}) };
+                    lines.push(line);
+                    base = pen.y;
                 }
-                drift += parseFloat(c.attrs.dy ?? "") || 0;
-                walk(c, small || c.attrs["font-size"] !== undefined || /font-size/.test(c.attrs.style ?? ""));
+                // A slip of the pen is neither raised nor lowered.
+                const drift = pen.y - base;
+                const shift = baselineShift(el) || (small && Math.abs(drift) > BASELINE.script * line.fontSize ? Math.sign(drift) : 0);
+                line.parts.push(el !== node && shift !== 0 ? script(c.text, shift < 0) : c.text);
+                pen.x += c.text.replace(/\s+/g, " ").length * ADVANCE * size;
+            } else if (TEXTUAL.has(c.name)) {
+                visit(c, small || setsFontSize(c));
             }
         }
     };
-    walk(node, false);
-    return parts.join("").replace(/\s+/g, " ").trim();
+    visit(node, false);
+    const found = lines
+        .map(({ parts, ...at }) => ({ ...at, text: cadSymbols(parts.join("").replace(/\s+/g, " ").trim()) }))
+        .filter((l) => l.text !== "");
+    if (found.length > 1) return found;
+    const ocr = node.attrs["data-ocr"]?.trim();
+    // OCR text with nothing written under it goes where the text's positions leave the pen.
+    const one = found[0] ?? (ocr ? { x: pen.x, y: pen.y, fontSize: sizeOf(node), text: "" } : null);
+    if (!one) return [];
+    // One line: the whole text's own textLength is the line's.
+    const length = parseFloat(node.attrs.textLength ?? "");
+    return [{ ...one, ...(ocr ? { text: cadSymbols(ocr) } : {}), ...(length > 0 ? { textLength: length } : {}) }];
 };
 
 export const createSvgStream = (onRoot?: (root: SvgNode) => void): SvgStream => {

@@ -188,23 +188,43 @@ shapes are down within about 5.
    to 0.6, which gives the darkest pens 3:1 contrast, the WCAG minimum for
    graphics; on the light board lightness above 0.62 is squeezed into 0.62
    to 0.82.
-6. `<text>` becomes handwriting text elements, preferring the model's OCR
-   text (`data-ocr`) when present. Raised or lowered tspans become
-   superscript or subscript characters (x², H₂O) when every character has
-   one, and stay as written otherwise (a fit class such as H7). CAD codes
-   become their symbols (`<MOD-DIAM>` ⌀, `<HOLE-DEPTH>` ↧). Board text
-   cannot turn: text turned up to 17° keeps its anchored edge, more turned
-   text is laid level, centred where it was. The same words written twice
-   in one place (a shadow, a slip) go down once.
+6. Each line of a `<text>` becomes its own handwriting text element, at
+   its own place. The model writes a wrapped note as one `<text>` with a
+   tspan for each line. A tspan that sets its own `y`, or its `x` with a
+   `dy`, and so moves the baseline 0.7 em or more, starts a new line; a
+   smaller move is raised or lowered text within the line. So a note stays
+   wrapped as in the picture, rather than running on as one long line
+   across its neighbours. One line of text keeps the model's OCR text
+   (`data-ocr`) when it has one; for a wrapped note that is just the lines
+   run together, so each line keeps its own words. Raised or lowered
+   tspans become superscript or subscript characters (x², H₂O) when every
+   character has one, and stay as written otherwise (a fit class such as
+   H7). CAD codes become their symbols (`<MOD-DIAM>` ⌀, `<HOLE-DEPTH>` ↧).
+   Board text cannot turn: text turned up to 17° keeps its anchored edge,
+   more turned text is laid level, centred where it was. The same words
+   written twice in one place (a shadow, a slip) go down once.
 
    Drawdy's handwriting font is wider than most picture fonts, so each
    label is fitted to the room its words take in the picture: its
    `textLength`, or 0.55 em a character (a full em for CJK). Widths come
    from the font's own advance table. The first text of each size sets the
-   scale for that size, so a list's lines match; no label shrinks below 70%.
-   A label that still touches a label or stroke placed before it moves up
-   to 0.8 em sideways or 0.4 em up or down, then shrinks to 70% about its
-   middle; if nothing clears both, it clears the other labels.
+   scale for that size, so the lines of a list or a note match; no label
+   shrinks below 70%. A label that still touches a label or stroke placed
+   before it moves up to 0.8 em sideways or 0.4 em up or down, then
+   shrinks to 70% about its middle; if nothing clears both, it clears the
+   other labels. The lines of one note move and shrink as one, so they
+   keep their size, spacing and left edge, and never push each other.
+
+   The model sometimes writes a note again over itself, read a little
+   differently ("what one" over "what ones"). Two labels whose letters
+   largely overlap are never right on the board, so the later line is
+   left out when clearing can't move it off the words before it and,
+   where the picture puts them, half or more of its letters lie under
+   theirs, or it covers half of one of them. Only labels of about the
+   same size count (within 1.3 times): a second reading of the same
+   writing comes out the same size, while a small degree sign or
+   superscript beside a big number sits in its box by right. A list's
+   lines, even 0.65 em apart, overlap well under half and stay.
 7. The driver adds strokes in batches every 350 ms, grouped by one
    `groupId` and tagged in `meta.drawThis`. Each batch is one undo step.
 

@@ -9,7 +9,7 @@ import { createSceneReader } from "../svg/scene.ts";
 import { length } from "../svg/shapes.ts";
 import { fitViewBox, parseViewBox, type Matrix, type ViewBox } from "../svg/transform.ts";
 import type { Rect } from "./geometry.ts";
-import { clearOf, inkOf, penUnit, planPrimitive, sheetOf, surfaceOf, WHITE_PAPER, type BoardTheme, type Ink, type Label, type Plan, type Sheet, type Stroke } from "./plan.ts";
+import { clearOf, inkOf, penUnit, planPrimitive, restates, sheetOf, surfaceOf, WHITE_PAPER, type BoardTheme, type Ink, type Label, type Plan, type Sheet, type Stroke } from "./plan.ts";
 
 export type SketchOptions = {
     /** Where the drawing goes on the board; the SVG is fitted inside, centred. */
@@ -122,6 +122,8 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
     let inTag = 0;
     /** Labels placed so far, so the same words written twice in one place (a shadow, a slip) go down once. */
     const placed: Label[] = [];
+    /** Where the picture wrote each placed label, before clearing moved it. */
+    const written: Label[] = [];
     /** Strokes drawn so far, for labels to keep clear of. */
     const ink: Ink[] = [];
     /** The scale text of each size is written at: the first text of a size sets it (see `textScale`). */
@@ -149,6 +151,8 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
                 break;
             }
             const area = drawing;
+            /** This element's labels: the lines of one text, cleared together. */
+            const lines: Label[] = [];
             for (const primitive of reader.primitivesOf(node)) {
                 // A surface is drawn against the one beneath it; what follows sits on it.
                 const plan = planPrimitive(primitive, count, { theme: options.theme, frame: area, surface, sheets, textScale });
@@ -157,13 +161,17 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
                 surface = surfaceOf(primitive, area, surface) ?? surface;
                 strokes.push(...plan.strokes);
                 ink.push(...plan.strokes.map(inkOf));
-                for (const label of plan.labels) {
-                    if (isTwin(label)) continue;
-                    // Words the board's wider handwriting would run into their neighbours write smaller.
-                    const clear = clearOf(label, placed, ink);
-                    placed.push(clear);
-                    labels.push(clear);
-                }
+                lines.push(...plan.labels.filter((label) => !isTwin(label)));
+            }
+            if (lines.length > 0) {
+                // Words the board's wider handwriting would run into their neighbours move or write smaller.
+                const cleared = clearOf(lines, placed, ink);
+                // Lines the model writes over words it already wrote restate them: they go, and the rest clear again.
+                const kept = lines.filter((line, i) => !restates(line, cleared[i], written, placed));
+                const clear = kept.length === lines.length ? cleared : clearOf(kept, placed, ink);
+                placed.push(...clear);
+                written.push(...kept);
+                labels.push(...clear);
             }
             count++;
         }

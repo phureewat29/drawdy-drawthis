@@ -581,30 +581,41 @@ const crosses = (l: Label, ink: Ink): boolean => {
 };
 
 /**
- * `label`, moved or shrunk as little as clears the labels and strokes
- * already placed, for words the picture packs closer than the board's
- * handwriting allows. Unchanged if it touches none, or if nothing within
- * reach clears them (words written on a filled box, or over each other).
+ * The lines of one text (a label, or a wrapped note's lines), moved or
+ * shrunk as little as clears the labels and strokes already placed, for
+ * words the picture packs closer than the board's handwriting allows. The
+ * lines move and shrink as one, so a note keeps its size, line spacing and
+ * edge, and never pushes its own lines apart. Unchanged if they touch
+ * nothing, or if nothing within reach clears them (words written on a
+ * filled box, or over each other).
  */
-export const clearOf = (label: Label, placed: readonly Label[], ink: readonly Ink[] = []): Label => {
-    const near = placed.filter((p) => touches(label, p));
-    const lines = ink.filter((s) => crosses(label, s));
-    if (near.length === 0 && lines.length === 0) return label;
-    const em = label.fontSize;
+export const clearOf = (lines: readonly Label[], placed: readonly Label[], ink: readonly Ink[] = []): Label[] => {
+    const near = lines.flatMap((line) => placed.filter((p) => touches(line, p)).map((p) => [line, p] as const));
+    const crossed = ink.some((s) => lines.some((line) => crosses(line, s)));
+    if (near.length === 0 && !crossed) return [...lines];
+    const em = Math.min(...lines.map((l) => l.fontSize));
+    const letters = lines.map(lettersOf);
+    const box = {
+        left: Math.min(...letters.map((b) => b.left)),
+        right: Math.max(...letters.map((b) => b.right)),
+        top: Math.min(...lines.map((l) => l.y)),
+        bottom: Math.max(...lines.map((l) => l.y)),
+    };
     const around = ink.filter((s) => {
         const b = s.bounds;
         const reach = 2 * em;
-        return !(b.x > label.x + label.width + reach || b.x + b.width < label.x - reach || b.y > label.y + 2 * reach || b.y + b.height < label.y - reach);
+        return !(b.x > box.right + reach || b.x + b.width < box.left - reach || b.y > box.bottom + 2 * reach || b.y + b.height < box.top - reach);
     });
-    const clear = (l: Label) => !placed.some((p) => touches(l, p)) && !around.some((s) => crosses(l, s));
+    const clearOfWords = (block: readonly Label[]) => block.every((l) => !placed.some((p) => touches(l, p)));
+    const clear = (block: readonly Label[]) => clearOfWords(block) && block.every((l) => !around.some((s) => crosses(l, s)));
     // Past lines, small steps either way.
     const steps = (limit: number) => Array.from({ length: Math.round(limit / CLEAR.step) }, (_, k) => (k + 1) * CLEAR.step * em).flatMap((d) => [d, -d]);
-    const nudges = lines.length > 0 ? [...steps(CLEAR.across).map((dx) => ({ dx, dy: 0 })), ...steps(CLEAR.down).map((dy) => ({ dx: 0, dy }))] : [];
-    // The least moves past each label it touches, nearest first.
+    const nudges = crossed ? [...steps(CLEAR.across).map((dx) => ({ dx, dy: 0 })), ...steps(CLEAR.down).map((dy) => ({ dx: 0, dy }))] : [];
+    // The least moves past each label a line touches, nearest first.
     const moves = near
-        .flatMap((p) => {
-            const [a, b] = [lettersOf(label), lettersOf(p)];
-            const gap = LETTERS.gap * Math.min(em, p.fontSize) + 0.01;
+        .flatMap(([line, p]) => {
+            const [a, b] = [lettersOf(line), lettersOf(p)];
+            const gap = LETTERS.gap * Math.min(line.fontSize, p.fontSize) + 0.01;
             return [
                 { dx: b.right + gap - a.left, dy: 0 },
                 { dx: b.left - gap - a.right, dy: 0 },
@@ -615,18 +626,70 @@ export const clearOf = (label: Label, placed: readonly Label[], ink: readonly In
         .concat(nudges)
         .filter((m) => Math.abs(m.dx) <= CLEAR.across * em + 1e-9 && Math.abs(m.dy) <= CLEAR.down * em + 1e-9)
         .sort((m, n) => Math.hypot(m.dx, m.dy) - Math.hypot(n.dx, n.dy));
-    const [cx, cy] = [label.x + label.width / 2, label.y + em * (LETTERS.top + LETTERS.height / 2)];
+    // Shrunk about the middle of all their letters, which keeps the lines' shared edge and spacing in proportion.
+    const middle = LETTERS.top + LETTERS.height / 2;
+    const [cx, cy] = [(box.left + box.right) / 2, (Math.min(...letters.map((b) => b.top)) + Math.max(...letters.map((b) => b.bottom))) / 2];
+    const shrunk = (scale: number) =>
+        lines.map((l) => {
+            const fontSize = l.fontSize * scale;
+            const y = cy + (l.y + l.fontSize * middle - cy) * scale - fontSize * middle;
+            return { ...l, fontSize, width: l.width * scale, x: cx + (l.x - cx) * scale, y };
+        });
     const tries = [
-        ...moves.map(({ dx, dy }) => ({ ...label, x: label.x + dx, y: label.y + dy })),
-        ...Array.from({ length: CLEAR.steps }, (_, k) => {
-            const scale = 1 - ((1 - CLEAR.min) * (k + 1)) / CLEAR.steps;
-            const [fontSize, width] = [em * scale, label.width * scale];
-            return { ...label, fontSize, width, x: cx - width / 2, y: cy - fontSize * (LETTERS.top + LETTERS.height / 2) };
-        }),
+        ...moves.map(({ dx, dy }) => lines.map((l) => ({ ...l, x: l.x + dx, y: l.y + dy }))),
+        ...Array.from({ length: CLEAR.steps }, (_, k) => shrunk(1 - ((1 - CLEAR.min) * (k + 1)) / CLEAR.steps)),
     ];
     // Clear of everything if it can be; else at least of the other words, which matters most.
-    return tries.find(clear) ?? (near.length > 0 ? tries.find((l) => !placed.some((p) => touches(l, p))) : undefined) ?? label;
+    return tries.find(clear) ?? (near.length > 0 ? tries.find(clearOfWords) : undefined) ?? [...lines];
 };
+
+/**
+ * When a label is the model writing again words it has already written,
+ * often read differently ("what one" over "what ones"): where the picture
+ * writes the two, `share` or more of the later one's letters lie under the
+ * earlier ones', or it covers that much of one of them. Measured where the
+ * picture puts them, not where `clearOf` moved them, so a list's lines
+ * (0.65 em apart overlap about 0.4) stay however clearing shifts them. Only
+ * labels within `size` times each other's size count: a second reading of
+ * the same writing comes out about the same size, while a small mark beside
+ * a big one (the degree sign of a large 19°, a superscript) sits in the big
+ * one's box by right.
+ */
+const RESTATED = { share: 0.5, size: 1.3 } as const;
+
+const areaOf = (b: ReturnType<typeof lettersOf>) => Math.max(0, b.right - b.left) * Math.max(0, b.bottom - b.top);
+
+/** How much `label` overlaps the labels `before` it, by RESTATED's measure: 0 for none, 1 for all. */
+const overlapShare = (label: Label, before: readonly Label[]): number => {
+    const own = lettersOf(label);
+    const area = areaOf(own);
+    if (!(area > 0)) return 0;
+    let under = 0;
+    let most = 0;
+    for (const b of before) {
+        if (Math.max(label.fontSize, b.fontSize) > RESTATED.size * Math.min(label.fontSize, b.fontSize)) continue;
+        const theirs = lettersOf(b);
+        const shared = areaOf({
+            left: Math.max(own.left, theirs.left),
+            right: Math.min(own.right, theirs.right),
+            top: Math.max(own.top, theirs.top),
+            bottom: Math.min(own.bottom, theirs.bottom),
+        });
+        if (shared === 0) continue;
+        under += shared;
+        most = Math.max(most, shared / areaOf(theirs));
+    }
+    return Math.max(Math.min(1, under / area), most);
+};
+
+/**
+ * Whether a line restates words already placed, so is left out (see
+ * RESTATED): `line` is where the picture writes it and `cleared` where
+ * `clearOf` moved it; `written` is where the picture wrote the labels
+ * already `placed`. Only a line that clearing can't part from them goes.
+ */
+export const restates = (line: Label, cleared: Label, written: readonly Label[], placed: readonly Label[]): boolean =>
+    placed.some((p) => touches(cleared, p)) && overlapShare(line, written) >= RESTATED.share;
 
 /** The strokes and labels for one primitive; `index` keeps each shape's wobble stable. */
 export const planPrimitive = (primitive: Primitive, index: number, options: PlanOptions): Plan =>
