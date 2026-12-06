@@ -19,8 +19,9 @@ button { font: inherit; color: inherit; }
 [hidden] { display: none !important; }
 b { font-weight: 600; color: var(--dd-text-primary, #111); }
 
-main { flex: 1; overflow-y: auto; padding: var(--dd-space-16, 16px); }
+main { flex: 1; overflow-y: auto; padding: var(--dd-space-16, 16px); display: flex; flex-direction: column; }
 section { display: flex; flex-direction: column; gap: var(--dd-space-12, 12px); }
+#work { flex: 1; min-height: 0; }
 .intro .mark { width: 40px; height: 40px; }
 .intro .mark svg { display: block; }
 .intro h2 { margin: 0; font-size: var(--dd-type-heading-size, 15px); font-weight: var(--dd-type-heading-weight, 600); }
@@ -60,6 +61,30 @@ section { display: flex; flex-direction: column; gap: var(--dd-space-12, 12px); 
 #notice.error { color: var(--dd-status-danger, #ef4444); background: var(--dd-status-danger-subtle, rgba(239,68,68,.08)); }
 #notice.success { color: var(--dd-status-success, #16a34a); background: var(--dd-status-success-subtle, rgba(22,163,74,.08)); }
 
+/* The live feed: a terminal-style log of what the drawing is doing, filling the room below the status. */
+#feed {
+    flex: 1 1 0; min-height: 120px; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain;
+    padding: 8px; border-radius: var(--dd-radius-md, 6px);
+    background: var(--dd-surface-section, rgba(0,0,0,.04)); color: var(--dd-text-secondary, #666);
+    /* Drawdy's mono token ends in the generic monospace, which Chrome draws as Courier; its own font comes first here too. */
+    font-family: "DM Mono", SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+    font-size: 10px; line-height: 14px; font-variant-numeric: tabular-nums;
+    scrollbar-width: thin; scrollbar-color: var(--dd-border-strong, rgba(0,0,0,.16)) transparent;
+}
+/* Wrapped lines hang under the time, so each line starts clear. */
+.ln { padding-left: 2ch; text-indent: -2ch; overflow-wrap: anywhere; }
+.ln .t { color: var(--dd-text-tertiary, #999); margin-right: 1ch; }
+.ln .k { display: inline-block; min-width: 5ch; margin-right: 1ch; text-indent: 0; color: var(--kind); }
+/* Each kind's tag, mixed toward the text colour so it reads on light and dark boards alike. */
+.ln.model { --kind: color-mix(in oklab, var(--dd-accent-text, #6366f1) 70%, var(--dd-text-primary, #111)); }
+.ln.svg { --kind: var(--dd-text-tertiary, #999); }
+.ln.text { --kind: color-mix(in oklab, var(--dd-status-info, #3b82f6) 75%, var(--dd-text-primary, #111)); }
+.ln.photo { --kind: color-mix(in oklab, color-mix(in oklab, var(--dd-status-info, #3b82f6), var(--dd-status-danger, #ef4444)) 75%, var(--dd-text-primary, #111)); }
+.ln.skip { --kind: var(--dd-text-tertiary, #999); color: var(--dd-text-tertiary, #999); }
+.ln.loop { --kind: color-mix(in oklab, color-mix(in oklab, var(--dd-status-warning, #eab308) 60%, var(--dd-status-danger, #ef4444)) 80%, var(--dd-text-primary, #111)); }
+.ln.board { --kind: color-mix(in oklab, color-mix(in oklab, var(--dd-status-success, #16a34a) 70%, var(--dd-status-info, #3b82f6)) 75%, var(--dd-text-primary, #111)); }
+.ln.error { --kind: var(--dd-status-danger, #ef4444); color: var(--dd-status-danger, #ef4444); }
+
 footer { padding: 0 16px 14px; }
 `;
 
@@ -98,6 +123,7 @@ export const panelBody = (appIcon: string) => `
       <span id="status-note" class="muted small" hidden></span>
     </div>
     <div id="notice" role="status" hidden></div>
+    <div id="feed" role="log" aria-live="off" aria-label="What the drawing is doing" hidden></div>
   </section>
 </main>
 <footer id="footer" hidden><button id="forget" class="link" type="button">Remove download</button></footer>

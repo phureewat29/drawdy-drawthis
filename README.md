@@ -69,6 +69,14 @@ to show.
 Where the photo shows a pen's colour clearly, the drawing takes that
 colour, so red marker comes out red.
 
+### Shows what it is doing
+
+While it draws, a live log under **Stop** lists each step as it happens:
+the model loading and how fast it writes, each line and word it reads and
+what that becomes, what it leaves out and why, and each batch of strokes
+it adds to the board. The log stays when the drawing ends, until you draw
+again or press **Remove**.
+
 ### Try again if it slips
 
 Now and then it misreads a word or leaves out a line. Fix it by hand, or

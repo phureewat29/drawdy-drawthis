@@ -395,7 +395,7 @@ export const createEngine = ({ config, post, onState, importModule }: EngineDeps
     /**
      * The picture as the model reads it: cropped, flattened onto white (it
      * was trained on opaque pictures), scaled up or down to fit SIDE × SIDE
-     * and centred on grey.
+     * and centred on grey. Also its size, cropped and scaled, for the feed.
      */
     const prepareImage = async (lib: Transformers, blob: Blob, crop: Crop | null) => {
         const image = await decode(blob);
@@ -426,7 +426,14 @@ export const createEngine = ({ config, post, onState, importModule }: EngineDeps
         const height = Math.max(1, Math.round(sh * fit));
         const raw: RawImage = new lib.RawImage(draw(width, height, SIDE), SIDE, SIDE, 4);
         if ("close" in image && typeof image.close === "function") image.close();
-        return raw;
+        return { raw, picture: { width: Math.round(sw), height: Math.round(sh) }, scaled: { width, height } };
+    };
+
+    /** The prompt's length in tokens, from the processor's `input_ids` (shaped batch × tokens), if it has them. */
+    const promptTokens = (inputs: Record<string, unknown>): number | null => {
+        const dims = (inputs.input_ids as { dims?: unknown } | undefined)?.dims;
+        const last = Array.isArray(dims) ? dims[dims.length - 1] : undefined;
+        return typeof last === "number" ? last : null;
     };
 
     // A drawing in progress, and drawings stopped before they began.
@@ -445,14 +452,15 @@ export const createEngine = ({ config, post, onState, importModule }: EngineDeps
         try {
             await load();
             const lib = await loadLibrary();
-            const raw = await prepareImage(lib, message.image, message.crop);
+            const { raw, picture, scaled } = await prepareImage(lib, message.image, message.crop);
             if (cancelled.delete(runId)) {
                 post({ type: "gen-done", runId, tokens: 0, ms: Math.round(performance.now() - started), stopped: true });
                 return;
             }
-            post({ type: "gen-started", runId });
             // Carrying on after a loop: the SVG so far is the start of the answer.
             const inputs = await processor!(raw, PROMPT + message.prefix);
+            const temperature = Math.min(MAX_TEMPERATURE, TEMPERATURE + RETRY_HEAT * message.attempt);
+            post({ type: "gen-started", runId, info: { picture, scaled, side: SIDE, temperature, promptTokens: promptTokens(inputs) } });
             stopping = new lib.InterruptableStoppingCriteria();
             generatingRun = runId;
             let buffered = "";
@@ -478,7 +486,7 @@ export const createEngine = ({ config, post, onState, importModule }: EngineDeps
             await model!.generate({
                 ...inputs,
                 do_sample: true,
-                temperature: Math.min(MAX_TEMPERATURE, TEMPERATURE + RETRY_HEAT * message.attempt),
+                temperature,
                 max_new_tokens: MAX_NEW_TOKENS,
                 repetition_penalty: 1.0,
                 streamer,

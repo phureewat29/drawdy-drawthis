@@ -28,5 +28,8 @@
   never made, it is set back to just before to carry on, up to two times.
 - A simple panel: **Draw This!**, then **Stop** or **Remove**. Right-click a
   picture for **Extension → Draw This!**.
+- A live log under **Stop** shows each step of a drawing as it happens: the
+  model loading and writing, each line and word it reads and what that
+  becomes, what it leaves out and why, and each batch it adds to the board.
 - Runs in your browser after a one-time download of about 2.5 GB, which
   resumes if interrupted and can be removed from the panel.

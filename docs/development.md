@@ -34,13 +34,17 @@ does and how to use it, see the [README](../README.md).
    have the same extension id.
 5. **See what the model wrote.** Add a `debug` entry for Draw This! in the
    drawdy.io tab's DevTools console. From then on each drawing's SVG is kept
-   as `debug/svg`; read it back the same way, or delete the entry when done:
+   as `debug/svg`, and its live feed as `debug/feed`: an array of
+   `{ t, kind, text }` under `feed`, exactly as the panel showed it, with
+   `t` in milliseconds since the drawing started. Read them back the same
+   way, or delete the entry when done:
 
    ```js
    const db = await new Promise((ok) => (indexedDB.open("drawdy-driver-kv").onsuccess = (e) => ok(e.target.result)));
    db.transaction("kv", "readwrite").objectStore("kv")
        .put({ id: "a.drawthis\0debug", driverId: "a.drawthis", key: "debug", payload: { on: true }, updatedAt: Date.now() });
    // later: db.transaction("kv").objectStore("kv").get("a.drawthis\0debug/svg").onsuccess = (e) => console.log(e.target.result.payload.svg);
+   // and:   db.transaction("kv").objectStore("kv").get("a.drawthis\0debug/feed").onsuccess = (e) => console.table(e.target.result.payload.feed);
    ```
 
 6. **Start fresh.** **Remove download** in the panel deletes the model files.
@@ -404,6 +408,37 @@ top-aligned, with a gap of 8% of the picture's size. Anything in the way
 pushes it further right (frames don't count, their contents do). The camera
 then frames both.
 
+**Live feed.** Under its status line, the panel shows a log of the
+drawing: one line for each thing that happens, made where it happens. It
+makes nothing up and sends nothing on a timer. The sketcher reports what
+it reads and decides through the `onEvent` hook in its options, with the
+event types in `src/lib/draw/events.ts`: the canvas; each shape, with its
+points, what the planner made of it, and its strokes, widths and pens;
+each label, with the size the picture writes it, the size it gets and
+whether it moved or shrank to clear its neighbours; what the photo, the
+repeat check and the check for restated words leave out; the loop guard's
+cuts; and the end of the SVG. The planner tells the sketcher how it drew
+each fill, or why it left a shape or a text out, through `onHow`
+(`PlanHow` in `plan.ts`). The driver (`run.ts`) adds the engine's side:
+the model loading, the picture as the model reads it, the temperature,
+the prompt's length, when the first text came, the speed every 3 seconds
+as text arrives, and the totals. It adds its own side too: retries, each
+batch it adds to the board, and the summary.
+
+`src/lib/feed.ts` turns each event into a line with a short kind tag
+(`model`, `svg`, `text`, `photo`, `skip`, `loop`, `board` or `error`),
+which the panel colours from the theme's tokens. All the wording lives
+there, tested in `feed.test.ts`. It builds lines only from the events'
+numbers and words, never from the engine's own messages, which can hold
+URLs and file names, so the feed never names the model. The driver stamps
+each line with the time since the drawing started and sends new lines
+with each progress report, at most every 300 ms. Past 6 lines of elements
+in one report, it counts the rest into one line ("+12 more: 9 path, 3
+text → 40 strokes"), so a burst never floods the panel. Without a hook
+the sketcher builds no events; with one, it does no work for each point,
+and a drawing takes under a millisecond longer in all. The panel keeps the
+newest 200 lines, and follows new ones unless you scroll up.
+
 **Tuning.** `npm run render -- <out-dir> <file.svg>...` streams SVG files
 through the sketcher in random chunks and renders the original beside the
 drawing as PNGs, with stroke counts and timings. Add `--theme light` as
@@ -442,7 +477,8 @@ src/
   lib/draw/            stroke planning, hatching, geometry, elements,
                        the watch for a stuck model and the ink and letters
                        it compares
-  lib/                 placement, fp and guard helpers
+  lib/                 placement, the live feed's lines, fp and guard
+                       helpers
 scripts/               marketplace check, preview server, icons, render
 assets/icon.png        the app icon's source artwork (256 px, under the
                        marketplace's 256 KB limit); run `npm run icons`

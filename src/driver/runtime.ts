@@ -47,6 +47,7 @@ export const createRuntime = (args: Parameters<DriverModule["activate"]>[0]): Ru
         generateId: args.generateId,
         engine,
         report: (run) => channel.post({ type: "run", run }),
+        feed: (runId, lines) => channel.post({ type: "feed", runId, lines }),
         notify,
         theme: () => styling.theme,
     });
@@ -112,10 +113,14 @@ export const createRuntime = (args: Parameters<DriverModule["activate"]>[0]): Ru
     channel.subscribe((message) => {
         const recover = (err: unknown) => notify(explain(err), "error");
         switch (message.type) {
-            case "ready":
+            case "ready": {
                 if (setupDone !== null) channel.post({ type: "setup", needed: !setupDone });
-                channel.post({ type: "run", run: runner.current() });
+                const run = runner.current();
+                channel.post({ type: "run", run });
+                // A panel that starts again shows the last drawing's feed so far.
+                if (run) channel.post({ type: "feed", runId: run.id, lines: runner.lines() });
                 return recountSelection();
+            }
             case "download":
                 return void engine.prepare();
             case "engine-state":

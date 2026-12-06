@@ -1,10 +1,12 @@
-import type { Crop, EngineState, WebviewToDriver } from "../shared/protocol.ts";
+import type { Crop, EngineState, GenInfo, WebviewToDriver } from "../shared/protocol.ts";
 import type { Channel } from "./channel.ts";
 import type { Store } from "./store.ts";
 
 export type GenerationHandlers = {
-    /** The model began writing. */
-    onStarted: () => void;
+    /** The model began writing, set up as `info` says. */
+    onStarted: (info: GenInfo) => void;
+    /** The engine's state changed while this drawing waits on it or runs, such as the model loading. */
+    onState: (state: EngineState) => void;
     onText: (text: string, tokens: number) => void;
     onDone: (result: { tokens: number; ms: number; stopped: boolean }) => void;
     onFailed: (message: string) => void;
@@ -84,9 +86,10 @@ export const createEngineClient = (deps: { channel: Channel; store: Store }): En
         switch (message.type) {
             case "engine-state":
                 state = message.state;
+                runs.forEach((handlers) => handlers.onState(message.state));
                 return;
             case "gen-started":
-                return runs.get(message.runId)?.onStarted();
+                return runs.get(message.runId)?.onStarted(message.info);
             case "svg":
                 return runs.get(message.runId)?.onText(message.text, message.tokens);
             case "gen-done":

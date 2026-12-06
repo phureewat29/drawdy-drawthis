@@ -10,6 +10,7 @@
  * before the driver acts on them.
  */
 
+import type { FeedLine } from "../lib/feed.ts";
 import * as g from "../lib/guard.ts";
 
 export type ModelFile = { path: string; size: number };
@@ -101,6 +102,23 @@ export const engineState = g.union(
 );
 export type EngineState = g.Infer<typeof engineState>;
 
+const size = g.object({ width: g.number, height: g.number });
+
+/**
+ * How the engine set out on a drawing, for the live feed: the picture's
+ * size, scaled to `scaled` and centred on a grey square `side` wide as the
+ * model reads it, the temperature it samples at, and the prompt's length
+ * in tokens (picture and kept SVG), when the processor tells it.
+ */
+export const genInfo = g.object({
+    picture: size,
+    scaled: size,
+    side: g.number,
+    temperature: g.number,
+    promptTokens: g.nullable(g.number),
+});
+export type GenInfo = g.Infer<typeof genInfo>;
+
 export type Tone = "info" | "success" | "error";
 
 /** What the driver knows about the selection, for the panel's Draw button. */
@@ -148,6 +166,8 @@ export type DriverToWebview =
     | { type: "setup"; needed: boolean }
     | { type: "selection"; selection: SelectionInfo }
     | { type: "run"; run: RunInfo | null }
+    /** New lines of the drawing's live feed, oldest first. */
+    | { type: "feed"; runId: string; lines: FeedLine[] }
     | { type: "notice"; text: string; tone: Tone };
 
 const record = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -160,7 +180,7 @@ export const webviewToDriver = g.union(
     g.object({ type: g.literal("store-put"), requestId: g.number, key: g.string, value: record }),
     g.object({ type: g.literal("store-delete"), requestId: g.number, key: g.string }),
     /** The model began writing. */
-    g.object({ type: g.literal("gen-started"), runId: g.string }),
+    g.object({ type: g.literal("gen-started"), runId: g.string, info: genInfo }),
     /** The next piece of SVG text. */
     g.object({ type: g.literal("svg"), runId: g.string, text: g.string, tokens: g.number }),
     g.object({ type: g.literal("gen-done"), runId: g.string, tokens: g.number, ms: g.number, stopped: g.boolean }),

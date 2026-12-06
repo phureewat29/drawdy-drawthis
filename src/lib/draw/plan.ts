@@ -81,7 +81,17 @@ export type PlanOptions = {
      * drawn, and how, is still judged by the model's colours.
      */
     pens?: ReadonlyMap<Paint, Pen>;
+    /** Hears how a shape's fill is drawn, or why a shape or text is left out (see PlanHow), for the live feed. */
+    onHow?: (how: PlanHow) => void;
 };
+
+/**
+ * What the planner made of a primitive, where it decides: a fill drawn
+ * `solid`, `hatch`ed, as a pale `wash`'s outline or as a big area's `edge`;
+ * or left out as the `surface`, the photo's `setting`, the page's `ruling`,
+ * too `faint` to see, a `speck`, or `outside` the drawing.
+ */
+export type PlanHow = "solid" | "hatch" | "wash" | "edge" | "surface" | "setting" | "ruling" | "faint" | "speck" | "outside";
 
 export type Plan = { strokes: Stroke[]; labels: Label[] };
 
@@ -376,7 +386,11 @@ const strokeFrom = (points: Point[], paint: Paint, width: number, dash: Dash, op
 
 const planShape = (shape: ShapePrimitive, index: number, options: PlanOptions): Stroke[] => {
     const { frame, surface } = options;
-    if (isSetting(shape, options.sheets ?? [])) return [];
+    const note = options.onHow ?? (() => {});
+    if (isSetting(shape, options.sheets ?? [])) {
+        note("setting");
+        return [];
+    }
     const u = penUnit(frame);
     const picture = pictureUnit(frame);
     const strokes: Stroke[] = [];
@@ -410,7 +424,11 @@ const planShape = (shape: ShapePrimitive, index: number, options: PlanOptions): 
             // that is the picture's own border.
             const fourSided = rings.every((ring) => isFourSided(ring, boundsOf(ring)!));
             const lit = fill.shaded === true && chroma(fill.color) <= SHEET.chroma;
-            if ((fourSided && (lit || isPaperOn(fill.color, surface))) || sheetOf(shape, frame, surface)) return [];
+            if ((fourSided && (lit || isPaperOn(fill.color, surface))) || sheetOf(shape, frame, surface)) {
+                note("surface");
+                return [];
+            }
+            note(share < SURFACE.whole ? "edge" : "surface");
             if (share < SURFACE.whole) outline(outlineWidth(bounds, frame), (ring) => offBorder(ring, frame, 0.5 * u));
         } else if (contrast < CONTRAST.tint) {
             // A pale wash: a room's floor, a box behind a label. Its edge is enough,
@@ -419,9 +437,12 @@ const planShape = (shape: ShapePrimitive, index: number, options: PlanOptions): 
             const [a, b]: Point[] = long
                 ? [[bounds.x, bounds.y + bounds.height / 2], [bounds.x + bounds.width, bounds.y + bounds.height / 2]]
                 : [[bounds.x + bounds.width / 2, bounds.y], [bounds.x + bounds.width / 2, bounds.y + bounds.height]];
-            if (!(thickness / picture <= RULING.thickness && spansArea(a, b, options))) outline(outlineWidth(bounds, frame));
+            const ruled = thickness / picture <= RULING.thickness && spansArea(a, b, options);
+            note(ruled ? "ruling" : "wash");
+            if (!ruled) outline(outlineWidth(bounds, frame));
         } else if (isSolid(area, thickness, frame)) {
             // Writing, a wall, an arrowhead: filled in, with strokes along its length.
+            note("solid");
             const width = Math.min(thickness, PEN.solidWidth * u);
             const edge = clamp(thickness / 4, 0.5 * u, PEN.outline * u);
             if (thickness > edge) {
@@ -437,6 +458,7 @@ const planShape = (shape: ShapePrimitive, index: number, options: PlanOptions): 
             outline(edge);
         } else {
             // A larger area in a strong colour: hatched, lighter and sparser when big.
+            note("hatch");
             const large = share >= LARGE_REGION.share;
             const width = PEN.hatchWidth * u;
             const spacing = PEN.hatchSpacing * u * (large ? LARGE_REGION.spacing : 1);
@@ -451,12 +473,17 @@ const planShape = (shape: ShapePrimitive, index: number, options: PlanOptions): 
             for (const chain of chains) strokes.push(strokeFrom(chain, fill, width, "solid", options, fade));
             outline(outlineWidth(bounds, frame));
         }
+    } else if (fill && bounds) {
+        note(contrast < CONTRAST.unseen ? "faint" : "speck");
     }
 
     if (stroke) {
         const width = lineWidth(stroke.width, frame);
         for (const line of shape.outline) {
-            if (!line.closed && isRuledLine(line.points, stroke.paint, options)) continue;
+            if (!line.closed && isRuledLine(line.points, stroke.paint, options)) {
+                note("ruling");
+                continue;
+            }
             const pts = line.closed && line.points.length > 2 ? [...line.points, line.points[0]] : line.points;
             for (const run of clipPolyline(pts, frame)) {
                 const points = simplify(run, PEN.simplify * u);
@@ -530,7 +557,11 @@ const LEVEL = 0.3;
  */
 const planText = (p: TextPrimitive, options: PlanOptions): Label[] => {
     const { frame } = options;
-    if (p.paint.alpha < MIN_ALPHA || p.fontSize < 2) return [];
+    const note = options.onHow ?? (() => {});
+    if (p.paint.alpha < MIN_ALPHA || p.fontSize < 2) {
+        note(p.fontSize < 2 ? "speck" : "faint");
+        return [];
+    }
     const room = pictureWidth(p);
     const wanted = clamp(room / textWidth(p.text, p.fontSize), FIT.min, 1);
     const fontSize = p.fontSize * (options.textScale?.(p.fontSize, wanted) ?? wanted);
@@ -547,10 +578,16 @@ const planText = (p: TextPrimitive, options: PlanOptions): Label[] => {
     // Text outside the drawing is dropped rather than drawn over its neighbours.
     const cx = left + width / 2;
     const cy = top + fontSize / 2;
-    if (cx < frame.x || cx > frame.x + frame.width || cy < frame.y || cy > frame.y + frame.height) return [];
+    if (cx < frame.x || cx > frame.x + frame.width || cy < frame.y || cy > frame.y + frame.height) {
+        note("outside");
+        return [];
+    }
     // So is writing off the photo's sheets: a label on the board's frame, a sign on the wall.
     const sheets = options.sheets ?? [];
-    if (sheets.length > 0 && !sheets.some((sheet) => onSheet([cx, cy], sheet))) return [];
+    if (sheets.length > 0 && !sheets.some((sheet) => onSheet([cx, cy], sheet))) {
+        note("setting");
+        return [];
+    }
     return [
         {
             x: left,

@@ -115,7 +115,8 @@ const bootAndOpenPanel = async (): Promise<string> => {
 
 /**
  * Runs the webview script in jsdom, then plays the driver's side of a first
- * session: setup needed, a selection, a finished drawing. Any reference the
+ * session: setup needed, a selection, a drawing with a line of its feed, the
+ * drawing finished. Any reference the
  * serialized functions can't resolve throws here, not in front of a user.
  */
 const runWebview = async (html: string): Promise<{ posted: string[]; errors: string[]; text: string }> => {
@@ -142,6 +143,7 @@ const runWebview = async (html: string): Promise<{ posted: string[]; errors: str
         { type: "setup", needed: false },
         { type: "selection", selection: { kind: "image" } },
         { type: "run", run: { ...run, phase: "drawing" } },
+        { type: "feed", runId: run.id, lines: [{ t: 3200, kind: "model", text: "first SVG after 3.2 s" }] },
         { type: "run", run: { ...run, phase: "done", endedAt: Date.now() } },
         { type: "notice", text: "Hello", tone: "success" },
     ]) {
@@ -169,6 +171,8 @@ try {
     else fail(`panel threw: ${errors.join("; ")}`);
     if (posted.includes("draw") && text.includes("Done · 140 strokes in 1:05")) pass("panel shows the drawing and sends Draw");
     else fail(`panel did not show the drawing or send Draw (posted: ${posted.join(", ")})`);
+    if (text.includes("0:03.2modelfirst SVG after 3.2 s")) pass("panel shows the drawing's live feed");
+    else fail("panel did not show the drawing's live feed");
 } catch (err) {
     fail(`smoke test: ${err instanceof Error ? err.message : String(err)}`);
 }

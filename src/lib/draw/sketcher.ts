@@ -7,11 +7,14 @@
 import { createSvgStream } from "../svg/document.ts";
 import { createSceneReader } from "../svg/scene.ts";
 import { canvasOf, fitViewBox, type Matrix, type ViewBox } from "../svg/transform.ts";
+import { lineEvents, photoEvent, shapeEvent, sizeOf, tagName, type SketchEvent } from "./events.ts";
 import type { Rect } from "./geometry.ts";
 import { createLoopGuard, type Rut } from "./loops.ts";
 import { createPhotoInk, type Photo, type PhotoInk } from "./photo.ts";
 import { createRepeats, type Repeats } from "./repeats.ts";
-import { clearOf, followParagraph, inkOf, penUnit, planPrimitive, restates, sheetOf, surfaceOf, WHITE_PAPER, type BoardTheme, type Ink, type Label, type Plan, type Sheet, type Stroke } from "./plan.ts";
+import { clearOf, followParagraph, inkOf, penUnit, planPrimitive, restates, sheetOf, surfaceOf, WHITE_PAPER, type BoardTheme, type Ink, type Label, type Plan, type PlanHow, type Sheet, type Stroke } from "./plan.ts";
+
+export type { SketchEvent } from "./events.ts";
 
 export type SketchOptions = {
     /** Where the drawing goes on the board; the SVG is fitted inside, centred. */
@@ -20,6 +23,8 @@ export type SketchOptions = {
     theme: BoardTheme;
     /** The picture itself, cropped as it shows: pens take its ink's colours where it shows them clearly. */
     photo?: Photo | null;
+    /** Hears what the sketcher reads and decides, as it happens (see SketchEvent), for the live feed. */
+    onEvent?: (event: SketchEvent) => void;
 };
 
 export type Sketcher = {
@@ -57,6 +62,8 @@ export const pictureArea = (canvas: ViewBox, aspect: number): ViewBox => {
 
 export const createSketcher = (options: SketchOptions): Sketcher => {
     const { frame } = options;
+    // Called as `emit?.(...)`, so without a listener no event is even built.
+    const emit = options.onEvent;
     let rootMatrix: Matrix | null = null;
     let drawing: Rect | null = null;
     let reader: ReturnType<typeof createSceneReader> | null = null;
@@ -71,7 +78,8 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
     const guard = createLoopGuard();
 
     const stream = createSvgStream((root) => {
-        const canvas = pictureArea(canvasOf(root.attrs), frame.width / frame.height);
+        const whole = canvasOf(root.attrs);
+        const canvas = pictureArea(whole, frame.width / frame.height);
         rootMatrix = fitViewBox(canvas, frame);
         const s = rootMatrix[0];
         drawing = { x: rootMatrix[4] + canvas.x * s, y: rootMatrix[5] + canvas.y * s, width: canvas.width * s, height: canvas.height * s };
@@ -84,6 +92,7 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
         // The model's canvas is the whole picture, so the photo maps onto the drawing's area.
         photoInk = options.photo ? createPhotoInk(options.photo, drawing) : null;
         repeats = createRepeats(drawing);
+        emit?.({ kind: "canvas", canvas: sizeOf(whole), picture: canvas === whole ? null : sizeOf(canvas), board: sizeOf(drawing) });
     });
 
     /** Labels placed so far, so the same words written twice in one place (a shadow, a slip) go down once. */
@@ -104,6 +113,9 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
 
     /** Characters fed so far, to find where a rut's cut falls in the chunk that shows it. */
     let fed = 0;
+    /** Style rules and whether the SVG had ended, as last told to the listener. */
+    let toldRules = 0;
+    let toldClosed = false;
 
     const feed = (chunk: string): Plan => {
         const strokes: Stroke[] = [];
@@ -111,6 +123,7 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
         // What the model writes once stuck is cut away, so nothing from the cut on is drawn, however the text is chunked.
         if (guard.rut()) return { strokes, labels };
         const rut = guard.feed(chunk);
+        if (rut) emit?.({ kind: "rut", rut: rut.kind, tag: tagName(rut.tag), at: rut.at });
         const text = rut ? chunk.slice(0, Math.max(0, rut.at - fed)) : chunk;
         fed += chunk.length;
         for (const node of stream.feed(text)) {
@@ -118,21 +131,48 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
             const area = drawing;
             /** This element's labels: the lines of one text, cleared together. */
             const lines: Label[] = [];
-            for (const found of reader.primitivesOf(node)) {
+            /** The size the picture writes each of `lines` at. */
+            const sizes: number[] = [];
+            const primitives = reader.primitivesOf(node);
+            if (primitives.length === 0) emit?.({ kind: "blank", tag: node.name });
+            for (const found of primitives) {
                 // A surface is drawn against the one beneath it; what follows sits on it.
                 const [laid, sheet] = [surfaceOf(found, area, surface), sheetOf(found, area, surface)];
                 // The photo may show a fill to be only an outline, and lines the model made up (see `photo.ts`).
                 // That only takes a fill or lines away, so what is left lays down no surface or sheet either.
                 const primitive = photoInk && !laid && !sheet ? photoInk.check(found, surface) : found;
+                if (primitive !== found) emit?.(photoEvent(node.name, found, primitive));
                 if (!primitive) continue;
                 const pens = photoInk?.pensFor(primitive, options.theme, surface);
-                const plan = planPrimitive(primitive, count, { theme: options.theme, frame: area, surface, sheets, textScale, pens });
-                if (sheet) sheets.push(sheet);
+                let how: PlanHow | null = null;
+                // The planner's first word on a shape is about its fill, which says most about it.
+                const onHow = emit && ((said: PlanHow) => {
+                    how ??= said;
+                });
+                const plan = planPrimitive(primitive, count, { theme: options.theme, frame: area, surface, sheets, textScale, pens, onHow });
+                if (sheet) {
+                    sheets.push(sheet);
+                    emit?.({ kind: "sheet", share: (sheet.bounds.width * sheet.bounds.height) / (area.width * area.height) });
+                }
                 surface = laid ?? surface;
                 const fresh = repeats.fresh(plan.strokes);
                 strokes.push(...fresh);
                 ink.push(...fresh.map(inkOf));
-                lines.push(...plan.labels.filter((label) => !isTwin(label)));
+                if (primitive.kind === "text") {
+                    if (plan.labels.length === 0) emit?.({ kind: "unlabelled", text: primitive.text, how });
+                } else if (fresh.length > 0 || plan.strokes.length === 0) {
+                    // A shape whose every stroke is drawn already is told of as a repeat only.
+                    emit?.(shapeEvent(node.name, primitive, how, fresh, pens));
+                }
+                if (fresh.length < plan.strokes.length) emit?.({ kind: "repeat", tag: node.name, strokes: plan.strokes.length - fresh.length });
+                for (const label of plan.labels) {
+                    if (isTwin(label)) {
+                        emit?.({ kind: "restated", text: label.text, twin: true });
+                        continue;
+                    }
+                    lines.push(label);
+                    sizes.push(primitive.kind === "text" ? primitive.fontSize : label.fontSize);
+                }
             }
             if (lines.length > 0) {
                 // A text that carries on a paragraph written line by line sits under it as the picture has it.
@@ -146,8 +186,17 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
                 placed.push(...clear);
                 written.push(...kept);
                 labels.push(...clear);
+                if (emit) lineEvents(lines, sizes, under, keep, clear, paragraph !== null).forEach((event) => emit(event));
             }
             count++;
+        }
+        if (emit && stream.rules().length > toldRules) {
+            toldRules = stream.rules().length;
+            emit({ kind: "styles", rules: toldRules });
+        }
+        if (emit && stream.finished() && !toldClosed) {
+            toldClosed = true;
+            emit({ kind: "closed", elements: count });
         }
         return { strokes, labels };
     };
