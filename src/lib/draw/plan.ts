@@ -563,8 +563,9 @@ const LETTERS = { top: 0.1, height: 1.05, gap: 0.08 } as const;
  * How a label clears what is drawn before it: moved at most `across` ems
  * sideways or `down` ems up or down (in steps of `step` past lines), else
  * shrunk about its middle in `steps` steps to as little as `min` of its size.
+ * Strokes smaller than `speck` ems both ways are left out of it.
  */
-const CLEAR = { across: 0.8, down: 0.4, step: 0.1, min: 0.7, steps: 6 } as const;
+const CLEAR = { across: 0.8, down: 0.4, step: 0.1, min: 0.7, steps: 6, speck: 0.5 } as const;
 
 /** A stroke already on the board, with its bounds, for labels to keep clear of. */
 export type Ink = { points: readonly Point[]; width: number; bounds: Rect };
@@ -591,18 +592,24 @@ const crosses = (l: Label, ink: Ink): boolean => {
 
 /**
  * The lines of one text (a label, or a wrapped note's lines), moved or
- * shrunk as little as clears the labels and strokes already placed, for
- * words the picture packs closer than the board's handwriting allows. The
- * lines move and shrink as one, so a note keeps its size, line spacing and
- * edge, and never pushes its own lines apart. Unchanged if they touch
- * nothing, or if nothing within reach clears them (words written on a
- * filled box, or over each other).
+ * shrunk, or both, as little as clears the labels and strokes already
+ * placed, for words the picture packs closer than the board's handwriting
+ * allows. The lines move and shrink as one, so a note keeps its size, line
+ * spacing and edge, and never pushes its own lines apart. Nor do they
+ * clear the line of a `paragraph` they carry on (see `followParagraph`):
+ * they keep at least the picture's spacing to it instead. Unchanged if
+ * they touch nothing, or if nothing within reach clears them (words
+ * written on a filled box, or over each other).
  */
-export const clearOf = (lines: readonly Label[], placed: readonly Label[], ink: readonly Ink[] = []): Label[] => {
-    const near = lines.flatMap((line) => placed.filter((p) => touches(line, p)).map((p) => [line, p] as const));
-    const crossed = ink.some((s) => lines.some((line) => crosses(line, s)));
-    if (near.length === 0 && !crossed) return [...lines];
+export const clearOf = (lines: readonly Label[], placed: readonly Label[], ink: readonly Ink[] = [], paragraph: Paragraph | null = null): Label[] => {
+    const above = paragraph ? [paragraph.above] : [];
+    const others = paragraph ? placed.filter((p) => p !== paragraph.above) : placed;
+    const near = lines.flatMap((line) => others.filter((p) => touches(line, p)).map((p) => [line, p] as const));
     const em = Math.min(...lines.map((l) => l.fontSize));
+    // A speck (a dot, a stray tick) is not worth moving or shrinking words for.
+    const lineInk = ink.filter((s) => Math.max(s.bounds.width, s.bounds.height) >= CLEAR.speck * em);
+    const crossed = lineInk.some((s) => lines.some((line) => crosses(line, s)));
+    if (near.length === 0 && !crossed) return [...lines];
     const letters = lines.map(lettersOf);
     const box = {
         left: Math.min(...letters.map((b) => b.left)),
@@ -610,31 +617,39 @@ export const clearOf = (lines: readonly Label[], placed: readonly Label[], ink: 
         top: Math.min(...lines.map((l) => l.y)),
         bottom: Math.max(...lines.map((l) => l.y)),
     };
-    const around = ink.filter((s) => {
+    const around = lineInk.filter((s) => {
         const b = s.bounds;
         const reach = 2 * em;
         return !(b.x > box.right + reach || b.x + b.width < box.left - reach || b.y > box.bottom + 2 * reach || b.y + b.height < box.top - reach);
     });
-    const clearOfWords = (block: readonly Label[]) => block.every((l) => !placed.some((p) => touches(l, p)));
+    // How far a line's letters reach up into the paragraph line above it, which clearing never makes further.
+    const into = (l: Label, a: Label) => lettersOf(a).bottom - lettersOf(l).top;
+    const clearOfWords = (block: readonly Label[]) =>
+        block.every((l, i) => !others.some((p) => touches(l, p)) && above.every((a) => into(l, a) <= into(lines[i], a) + 1e-9));
     const clear = (block: readonly Label[]) => clearOfWords(block) && block.every((l) => !around.some((s) => crosses(l, s)));
     // Past lines, small steps either way.
     const steps = (limit: number) => Array.from({ length: Math.round(limit / CLEAR.step) }, (_, k) => (k + 1) * CLEAR.step * em).flatMap((d) => [d, -d]);
     const nudges = crossed ? [...steps(CLEAR.across).map((dx) => ({ dx, dy: 0 })), ...steps(CLEAR.down).map((dy) => ({ dx: 0, dy }))] : [];
-    // The least moves past each label a line touches, nearest first.
-    const moves = near
-        .flatMap(([line, p]) => {
-            const [a, b] = [lettersOf(line), lettersOf(p)];
-            const gap = LETTERS.gap * Math.min(line.fontSize, p.fontSize) + 0.01;
-            return [
-                { dx: b.right + gap - a.left, dy: 0 },
-                { dx: b.left - gap - a.right, dy: 0 },
-                { dx: 0, dy: b.bottom + gap - a.top },
-                { dx: 0, dy: b.top - gap - a.bottom },
-            ];
-        })
-        .concat(nudges)
-        .filter((m) => Math.abs(m.dx) <= CLEAR.across * em + 1e-9 && Math.abs(m.dy) <= CLEAR.down * em + 1e-9)
-        .sort((m, n) => Math.hypot(m.dx, m.dy) - Math.hypot(n.dx, n.dy));
+    // The least moves past each label a line of `block` touches, and the nudges, nearest first.
+    const movesFor = (block: readonly Label[]) =>
+        block
+            .flatMap((line) =>
+                others
+                    .filter((p) => touches(line, p))
+                    .flatMap((p) => {
+                        const [a, b] = [lettersOf(line), lettersOf(p)];
+                        const gap = LETTERS.gap * Math.min(line.fontSize, p.fontSize) + 0.01;
+                        return [
+                            { dx: b.right + gap - a.left, dy: 0 },
+                            { dx: b.left - gap - a.right, dy: 0 },
+                            { dx: 0, dy: b.bottom + gap - a.top },
+                            { dx: 0, dy: b.top - gap - a.bottom },
+                        ];
+                    }),
+            )
+            .concat(nudges)
+            .filter((m) => Math.abs(m.dx) <= CLEAR.across * em + 1e-9 && Math.abs(m.dy) <= CLEAR.down * em + 1e-9)
+            .sort((m, n) => Math.hypot(m.dx, m.dy) - Math.hypot(n.dx, n.dy));
     // Shrunk about the middle of all their letters, which keeps the lines' shared edge and spacing in proportion.
     const middle = LETTERS.top + LETTERS.height / 2;
     const [cx, cy] = [(box.left + box.right) / 2, (Math.min(...letters.map((b) => b.top)) + Math.max(...letters.map((b) => b.bottom))) / 2];
@@ -644,12 +659,122 @@ export const clearOf = (lines: readonly Label[], placed: readonly Label[], ink: 
             const y = cy + (l.y + l.fontSize * middle - cy) * scale - fontSize * middle;
             return { ...l, fontSize, width: l.width * scale, x: cx + (l.x - cx) * scale, y };
         });
-    const tries = [
-        ...moves.map(({ dx, dy }) => lines.map((l) => ({ ...l, x: l.x + dx, y: l.y + dy }))),
-        ...Array.from({ length: CLEAR.steps }, (_, k) => shrunk(1 - ((1 - CLEAR.min) * (k + 1)) / CLEAR.steps)),
+    // A paragraph's line already writes at the paragraph's scale; together they shrink no further than CLEAR allows.
+    const least = Math.min(1, CLEAR.min / (paragraph?.scale ?? 1));
+    const scales = Array.from({ length: CLEAR.steps }, (_, k) => 1 - ((1 - least) * (k + 1)) / CLEAR.steps).filter((scale) => scale < 1);
+    const moved = (block: readonly Label[], { dx, dy }: { dx: number; dy: number }) => block.map((l) => ({ ...l, x: l.x + dx, y: l.y + dy }));
+    // A small mark beside a big word only (an exponent, a degree sign) sits in that word's box by right (see RESTATED).
+    const marks = !crossed && near.every(([line, p]) => p.fontSize > RESTATED.size * line.fontSize);
+    // Each stage is tried only if the ones before clear nothing: moves, then shrinking, then, last, both at
+    // once, for words that barely fit the bubble they sit in, or the gap beside a neighbouring note.
+    const stages = [
+        () => movesFor(lines).map((m) => moved(lines, m)),
+        () => scales.map(shrunk),
+        () =>
+            marks
+                ? []
+                : scales.flatMap((scale) => {
+                      const block = shrunk(scale);
+                      return movesFor(block).map((m) => moved(block, m));
+                  }),
     ];
-    // Clear of everything if it can be; else at least of the other words, which matters most.
-    return tries.find(clear) ?? (near.length > 0 ? tries.find(clearOfWords) : undefined) ?? [...lines];
+    const tries: Label[][] = [];
+    for (const stage of stages) {
+        const batch = stage();
+        const clean = batch.find(clear);
+        if (clean) return clean;
+        tries.push(...batch);
+    }
+    if (near.length === 0) return [...lines];
+    // Else at least clear of the other words, which matters most, over as few strokes as it can.
+    const crossings = (block: readonly Label[]) => around.filter((s) => block.some((l) => crosses(l, s))).length;
+    const apart = tries.filter(clearOfWords).map((block) => ({ block, n: crossings(block) }));
+    return apart.length > 0 ? apart.reduce((best, t) => (t.n < best.n ? t : best)).block : [...lines];
+};
+
+/**
+ * Separate texts the picture writes as one paragraph or list: a line in the
+ * same pen as a line written above it (colours within `pen` of each other),
+ * the two sizes within `size` times each other, its letters' middle `pitch`
+ * of its ems below that line's (from where its tall letters clear the
+ * baseline above, as a paragraph's do, to a loose line and a half), the
+ * edges both are anchored by within `indent` ems (which takes in a list
+ * item's hanging indent), and no stroke between them across `parted` or
+ * more of the width they share (a box's edge, a rule, an underline).
+ */
+const PARAGRAPH = { pen: 0.1, size: 1.25, pitch: { min: 0.8, max: 1.6 }, indent: 2.5, parted: 0.5 } as const;
+
+const anchorOf = (l: Label) => (l.align === "left" ? l.x : l.align === "right" ? l.x + l.width : l.x + l.width / 2);
+const middleOf = (l: Label) => {
+    const b = lettersOf(l);
+    return (b.top + b.bottom) / 2;
+};
+
+/** Whether a stroke runs between two lines, one above the other, across much of the width they share. */
+const parted = (line: Label, above: Label, ink: readonly Ink[]): boolean => {
+    const [a, b] = [lettersOf(above), lettersOf(line)];
+    const [left, right] = [Math.max(a.left, b.left), Math.min(a.right, b.right)];
+    const band = { x: left, y: middleOf(above), width: right - left, height: middleOf(line) - middleOf(above) };
+    if (band.width <= 0) return false;
+    return ink.some((s) => {
+        const o = s.bounds;
+        if (o.x > band.x + band.width || o.x + o.width < band.x || o.y > band.y + band.height || o.y + o.height < band.y) return false;
+        return clipPolyline(s.points, band).some((run) => {
+            const xs = run.map((p) => p[0]);
+            return Math.max(...xs) - Math.min(...xs) >= PARAGRAPH.parted * band.width;
+        });
+    });
+};
+
+/** Whether `line` carries on the paragraph `above` belongs to, both where the picture writes them (see PARAGRAPH). */
+const continues = (line: Label, above: Label, ink: readonly Ink[]): boolean => {
+    const pitch = (middleOf(line) - middleOf(above)) / line.fontSize;
+    return (
+        pitch >= PARAGRAPH.pitch.min &&
+        pitch <= PARAGRAPH.pitch.max &&
+        line.align === above.align &&
+        Math.abs(anchorOf(line) - anchorOf(above)) <= PARAGRAPH.indent * line.fontSize &&
+        Math.max(line.fontSize, above.fontSize) <= PARAGRAPH.size * Math.min(line.fontSize, above.fontSize) &&
+        (line.color === above.color || difference(line.color, above.color) <= PARAGRAPH.pen) &&
+        !parted(line, above, ink)
+    );
+};
+
+/** The placed line of a paragraph that a text's lines carry on, and the scale they took from it (see `followParagraph`). */
+export type Paragraph = { above: Label; scale: number };
+
+/**
+ * A text's lines, placed under the paragraph they carry on (see PARAGRAPH)
+ * the way the lines of one text are: they take the move and scale that
+ * clearing gave the line above, so the paragraph keeps the picture's
+ * spacing and size however it was moved or shrunk. `written` and `placed`
+ * are the labels so far, where the picture wrote them and where they went;
+ * `ink`, the strokes so far. Returns the lines, and the paragraph for
+ * `clearOf`; lines that start no paragraph come back as they are.
+ */
+export const followParagraph = (
+    lines: readonly Label[],
+    written: readonly Label[],
+    placed: readonly Label[],
+    ink: readonly Ink[] = [],
+): { lines: Label[]; paragraph: Paragraph | null } => {
+    for (const line of lines) {
+        // The latest line it carries on: a paragraph is written top down.
+        for (let i = written.length - 1; i >= 0; i--) {
+            if (!continues(line, written[i], ink)) continue;
+            const [from, to] = [written[i], placed[i]];
+            const scale = to.fontSize / from.fontSize;
+            const under = lines.map((l) => ({
+                ...l,
+                x: to.x + (l.x - from.x) * scale,
+                y: to.y + (l.y - from.y) * scale,
+                fontSize: l.fontSize * scale,
+                width: l.width * scale,
+            }));
+            return { lines: under, paragraph: { above: to, scale } };
+        }
+    }
+    return { lines: [...lines], paragraph: null };
 };
 
 /**

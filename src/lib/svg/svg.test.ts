@@ -145,6 +145,27 @@ describe("streaming document", () => {
         expect(textContent(plain)).toBe("H2O");
     });
 
+    it("writes the text's own words where the model's OCR stops short of them", () => {
+        const text = (svg: string) => textContent(createSvgStream().feed(`<svg>${svg}</svg>`)[0]);
+        // A bare quote inside the reading ends the attribute early, at "How to Create ".
+        expect(text(`<text x="263" y="234" data-ocr="How to Create "10X" transform="rotate(-1)">How to Create "10X"</text>`)).toBe('How to Create "10X"');
+        // A reading that mends the words, or has more of them, still wins.
+        expect(text(`<text x="0" y="20" data-ocr="System design"><tspan>System</tspan><tspan>design</tspan></text>`)).toBe("System design");
+        expect(text(`<text x="0" y="20" data-ocr="APPLE">APPL</text>`)).toBe("APPLE");
+    });
+
+    it("keeps only the words of a text the model wrote its tag's attributes into", () => {
+        const text = (inner: string) => textContent(createSvgStream().feed(`<svg><text x="0" y="20">${inner}</text></svg>`)[0]);
+        // The tag closed too soon, so its last attributes and their ">" land in the words.
+        expect(text(`"Do you want to" textLength="62" lengthAdjust="spacingAndGlyphs">"Do you want"`)).toBe("Do you want");
+        // Speech, comparisons, arrows, code written out on purpose and CAD notes stay as written.
+        const lookAlikes = [`He said "stop" &gt; go`, `x &gt; y`, `"A &gt; B"`, `&lt;div class="box"&gt;Hi&lt;/div&gt;`, `L="200 mm" &gt; max`, `R="5" TYP.`];
+        for (const words of lookAlikes) {
+            const plain = words.replace(/&gt;/g, ">").replace(/&lt;/g, "<");
+            expect(text(words)).toBe(plain);
+        }
+    });
+
     it("writes raised and lowered text as superscripts and subscripts", () => {
         const text = (inner: string) => textContent(createSvgStream().feed(`<svg><text x="0" y="20">${inner}</text></svg>`)[0]);
         expect(text(`ax<tspan dy="-11" font-size="22">2</tspan><tspan dy="11"> + bx + c = 0</tspan>`)).toBe("ax² + bx + c = 0");

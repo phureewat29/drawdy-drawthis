@@ -12,7 +12,7 @@ import type { Rect } from "./geometry.ts";
 import { createLoopGuard, type Rut } from "./loops.ts";
 import { createPhotoInk, type Photo, type PhotoInk } from "./photo.ts";
 import { createRepeats } from "./repeats.ts";
-import { clearOf, inkOf, penUnit, planPrimitive, restates, sheetOf, surfaceOf, WHITE_PAPER, type BoardTheme, type Ink, type Label, type Plan, type Sheet, type Stroke } from "./plan.ts";
+import { clearOf, followParagraph, inkOf, penUnit, planPrimitive, restates, sheetOf, surfaceOf, WHITE_PAPER, type BoardTheme, type Ink, type Label, type Plan, type Sheet, type Stroke } from "./plan.ts";
 
 export type SketchOptions = {
     /** Where the drawing goes on the board; the SVG is fitted inside, centred. */
@@ -140,11 +140,14 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
                 lines.push(...plan.labels.filter((label) => !isTwin(label)));
             }
             if (lines.length > 0) {
+                // A text that carries on a paragraph written line by line sits under it as the picture has it.
+                const { lines: under, paragraph } = followParagraph(lines, written, placed, ink);
                 // Words the board's wider handwriting would run into their neighbours move or write smaller.
-                const cleared = clearOf(lines, placed, ink);
+                const cleared = clearOf(under, placed, ink, paragraph);
                 // Lines the model writes over words it already wrote restate them: they go, and the rest clear again.
-                const kept = lines.filter((line, i) => !restates(line, cleared[i], written, placed));
-                const clear = kept.length === lines.length ? cleared : clearOf(kept, placed, ink);
+                const keep = lines.map((line, i) => !restates(line, cleared[i], written, placed));
+                const kept = lines.filter((_, i) => keep[i]);
+                const clear = kept.length === lines.length ? cleared : clearOf(under.filter((_, i) => keep[i]), placed, ink, paragraph);
                 placed.push(...clear);
                 written.push(...kept);
                 labels.push(...clear);

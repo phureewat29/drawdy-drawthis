@@ -2,7 +2,7 @@ import { describe, expect, it } from "@jest/globals";
 import { clipPolygon, clipPolyline, forSpline, simplify, type Point } from "./geometry.ts";
 import { hatch } from "./hatch.ts";
 import { ADAPTIVE_INK, legible, penFor } from "./color.ts";
-import { penUnit, planPrimitive, surfaceOf, type PlanOptions } from "./plan.ts";
+import { followParagraph, inkOf, penUnit, planPrimitive, surfaceOf, type Label, type PlanOptions } from "./plan.ts";
 import { createSketcher, pictureArea } from "./sketcher.ts";
 
 const square = (x: number, y: number, size: number): Point[] => [
@@ -489,6 +489,99 @@ describe("sketcher", () => {
                 `<text x="420" y="120" font-size="40">19</text><text x="465" y="102" font-size="14">°C</text></g></svg>`
         );
         expect(labels.map((l) => l.text)).toEqual([...list, "x", "2", "19", "°C"]);
+    });
+
+    it("keeps a paragraph written as separate texts at the picture's spacing", () => {
+        const sketcher = createSketcher({ frame: FRAME, theme: "light" });
+        // Lines 0.92 em apart, closer than the board's letters need, each its own text.
+        const { labels } = sketcher.feed(
+            `<svg viewBox="0 0 600 600"><g font-size="13" fill="#d0049e"><text x="434" y="359">(consider making</text>` +
+                `<text x="442" y="371">it as you receive</text><text x="442" y="383">the page too)</text></g></svg>`
+        );
+        const [first, second, third] = labels;
+        expect(second.y - first.y).toBeCloseTo(12, 5);
+        expect(third.y - second.y).toBeCloseTo(12, 5);
+        expect(new Set(labels.map((l) => l.fontSize)).size).toBe(1);
+        expect(labels.map((l) => l.x)).toEqual([434, 442, 442]);
+    });
+
+    it("moves a paragraph's next line with the line above it", () => {
+        const sketcher = createSketcher({ frame: FRAME, theme: "light" });
+        // A word in another pen just above pushes the first line down; the second keeps its place under it.
+        const { labels } = sketcher.feed(
+            `<svg viewBox="0 0 600 600"><g font-size="20"><text x="100" y="283" fill="#c00000">Notes</text>` +
+                `<text x="100" y="300">Considerably</text><text x="100" y="320">different</text></g></svg>`
+        );
+        const [, first, second] = labels;
+        expect(first.y).toBeGreaterThan(300 - 0.9 * first.fontSize);
+        expect(second.y - first.y).toBeCloseTo(20, 5);
+        expect(second.fontSize).toBe(first.fontSize);
+    });
+
+    it("still leaves out a paragraph's line written again", () => {
+        const sketcher = createSketcher({ frame: FRAME, theme: "light" });
+        const { labels } = sketcher.feed(
+            `<svg viewBox="0 0 600 600"><g font-size="15"><text x="100" y="300">what ones</text><text x="100" y="316">are outliers</text>` +
+                `<text x="101" y="317">are outlier</text></g></svg>`
+        );
+        expect(labels.map((l) => l.text)).toEqual(["what ones", "are outliers"]);
+    });
+
+    it("takes a paragraph's move and scale only from a line not parted from it", () => {
+        const label = (text: string, x: number, y: number): Label => ({ x, y, width: 6 * text.length, text, fontSize: 10, color: "#222222", opacity: 1, align: "left" });
+        const above = label("temp outside", 100, 100);
+        const line = label("hallway", 100, 114);
+        // Clearing moved the line above and wrote it smaller.
+        const placed = { ...above, x: 105, y: 102, fontSize: 8, width: 0.8 * above.width };
+        const { lines, paragraph } = followParagraph([line], [above], [placed]);
+        expect(paragraph).toEqual({ above: placed, scale: 0.8 });
+        expect(lines[0]).toMatchObject({ x: 105, fontSize: 8 });
+        expect(lines[0].y).toBeCloseTo(102 + 14 * 0.8, 9);
+        // A box's edge between them: a label under the box, not the next line.
+        const edge = inkOf({ points: [[90, 113], [200, 112]], color: "#222222", width: 1, opacity: 1, dash: "solid" });
+        expect(followParagraph([line], [above], [placed], [edge]).paragraph).toBeNull();
+    });
+
+    it("fits a note into the bubble it sits in by writing it smaller and moving it", () => {
+        const sketcher = createSketcher({ frame: FRAME, theme: "light" });
+        // The first line sits on the bubble's top edge, too far over it for a move or a shrink alone.
+        const { labels } = sketcher.feed(
+            `<svg viewBox="0 0 600 600"><path d="M90 300H420V380H90Z" fill="none" stroke="#333"/><text x="110" y="307" font-size="16">` +
+                `<tspan x="110" y="307">How do I fix this? It's killing</tspan><tspan x="110" y="325">our rates!</tspan></text></svg>`
+        );
+        const [first, second] = labels;
+        expect(first.y + 0.1 * first.fontSize).toBeGreaterThan(300);
+        expect(first.fontSize).toBeGreaterThanOrEqual(0.7 * 16);
+        expect(first.fontSize).toBeLessThan(16);
+        expect(second.fontSize).toBe(first.fontSize);
+        expect(second.x).toBeCloseTo(first.x, 9);
+    });
+
+    it("parts a note from the one beside it that it was written into", () => {
+        const sketcher = createSketcher({ frame: FRAME, theme: "light" });
+        // The second note's lines run into the first's last two lines, more than a move clears.
+        const { labels } = sketcher.feed(
+            `<svg viewBox="0 0 600 600"><g font-size="15"><text x="300" y="100"><tspan>does one</tspan><tspan x="300" dy="16">contribute to</tspan>` +
+                `<tspan x="300" dy="16">all kinds of</tspan><tspan x="299" dy="16">convergence.</tspan></text>` +
+                `<text x="236" y="133"><tspan>what one</tspan><tspan x="236" dy="16">can I trust</tspan></text></g></svg>`
+        );
+        const [first, second] = [labels.slice(0, 4), labels.slice(4)];
+        expect(second.map((l) => l.text)).toEqual(["what one", "can I trust"]);
+        const right = Math.max(...second.map((l) => l.x + l.width));
+        expect(right).toBeLessThan(Math.min(...first.map((l) => l.x)));
+        expect(second[0].fontSize).toBeGreaterThanOrEqual(0.7 * 15 * 0.9);
+    });
+
+    it("leaves words where they are for a speck, but clears a line", () => {
+        const label = (marks: string) => {
+            const sketcher = createSketcher({ frame: FRAME, theme: "light" });
+            return sketcher.feed(`<svg viewBox="0 0 600 600">${marks}<text x="100" y="300" font-size="20">Notes here</text></svg>`).labels[0];
+        };
+        const alone = label("");
+        // A dot 4 units across, inside the words' letters.
+        expect(label(`<path d="M120 292 L124 292" stroke="#000" stroke-width="2"/>`)).toEqual(alone);
+        // A line through the same letters moves or shrinks them.
+        expect(label(`<path d="M80 292 L220 292" stroke="#000" stroke-width="2"/>`)).not.toEqual(alone);
     });
 
     it("writes the same words in the same place once", () => {

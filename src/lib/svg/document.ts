@@ -146,13 +146,48 @@ const coordinate = (value: string | undefined, fontSize: number): number | null 
 const setsFontSize = (n: SvgNode) => n.attrs["font-size"] !== undefined || /font-size/.test(n.attrs.style ?? "");
 
 /**
+ * Attribute markup the model slips into a text's words when it closes the
+ * tag too soon (`<text x="130">"Do you want to" textLength="62">"Do you
+ * want"</text>`): a name="value" pair right before a ">" that the next word
+ * follows with no space, as a tag's end does. Text with a "<" of its own is
+ * markup written out on purpose, such as a label in a diagram of HTML.
+ */
+const STRAY_MARKUP = /\s[A-Za-z][\w:-]*="[^"]*"\/?>\S/;
+
+/** A text's words without the markup slipped into them (see STRAY_MARKUP): what follows the last ">", unquoted. */
+const withoutMarkup = (text: string): string => {
+    if (text.includes("<") || !STRAY_MARKUP.test(text)) return text;
+    const words = text
+        .slice(text.lastIndexOf(">") + 1)
+        .trim()
+        .replace(/^"(.*)"$/, "$1")
+        .trim();
+    return words || text;
+};
+
+const squeezed = (s: string) => s.replace(/\s+/g, "");
+
+/**
+ * The model's reading of a one-line text (its `data-ocr`), which mends the
+ * words its tspans split or run together, unless the reading stops short of
+ * the words written out: a bare quote inside it ends the attribute early
+ * (`data-ocr="How to Create "10X"` reads "How to Create "), so the written
+ * words, which go on from where the reading stops, are the whole of it.
+ */
+const readingOf = (ocr: string | undefined, written: string): string | undefined => {
+    const [read, own] = [squeezed(cadSymbols(ocr ?? "")), squeezed(written)];
+    return own.length > read.length && own.startsWith(read) ? undefined : ocr?.trim() || undefined;
+};
+
+/**
  * The lines of a `<text>` element, in order: each tspan that sets its own
  * `y`, or `x` with a `dy`, and so moves the baseline a line or more, starts
- * a new one, as models write wrapped notes. Whitespace is collapsed and CAD
- * codes become their symbols. Text on one line keeps the model's OCR text
- * (`data-ocr`) when it has one; over several lines that is just the lines
- * joined, so each line keeps its own words. `sizeOf` gives an element's
- * font size, in user units.
+ * a new one, as models write wrapped notes. Whitespace is collapsed, CAD
+ * codes become their symbols and markup slipped into the words goes (see
+ * STRAY_MARKUP). Text on one line keeps the model's OCR text (`data-ocr`)
+ * when it has one, unless it stops short of the words (see `readingOf`);
+ * over several lines that is just the lines joined, so each line keeps its
+ * own words. `sizeOf` gives an element's font size, in user units.
  */
 export const textLines = (node: SvgNode, sizeOf: (n: SvgNode) => number): TextLine[] => {
     type Open = { parts: string[]; x: number; y: number; fontSize: number; textLength?: number };
@@ -199,10 +234,10 @@ export const textLines = (node: SvgNode, sizeOf: (n: SvgNode) => number): TextLi
     };
     visit(node, false);
     const found = lines
-        .map(({ parts, ...at }) => ({ ...at, text: cadSymbols(parts.join("").replace(/\s+/g, " ").trim()) }))
+        .map(({ parts, ...at }) => ({ ...at, text: cadSymbols(withoutMarkup(parts.join("").replace(/\s+/g, " ").trim())) }))
         .filter((l) => l.text !== "");
     if (found.length > 1) return found;
-    const ocr = node.attrs["data-ocr"]?.trim();
+    const ocr = readingOf(node.attrs["data-ocr"], found[0]?.text ?? "");
     // OCR text with nothing written under it goes where the text's positions leave the pen.
     const one = found[0] ?? (ocr ? { x: pen.x, y: pen.y, fontSize: sizeOf(node), text: "" } : null);
     if (!one) return [];

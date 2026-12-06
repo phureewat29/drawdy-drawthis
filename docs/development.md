@@ -251,11 +251,21 @@ shapes are down within about 5.
    smaller move is raised or lowered text within the line. So a note stays
    wrapped as in the picture, rather than running on as one long line
    across its neighbours. One line of text keeps the model's OCR text
-   (`data-ocr`) when it has one; for a wrapped note that is just the lines
-   run together, so each line keeps its own words. Raised or lowered
-   tspans become superscript or subscript characters (x², H₂O) when every
-   character has one, and stay as written otherwise (a fit class such as
-   H7). CAD codes become their symbols (`<MOD-DIAM>` ⌀, `<HOLE-DEPTH>` ↧).
+   (`data-ocr`) when it has one, since it mends words the tspans split or
+   run together, unless it stops short of the text's own words: a bare
+   quote inside it (`data-ocr="How to Create "10X"`) ends it early, and
+   then the text's own words, which go on from where it stops, win. For a
+   wrapped note the OCR text is just the lines run together, so each line
+   keeps its own words. When the model closes a tag too soon, its last
+   attributes land in the words (`"Do you want to" textLength="62">"Do you
+   want"`); a name="value" pair right before a `>` that the next word
+   follows with no space marks this, and only the words after the last `>`
+   are kept, unquoted. Speech in quotes, `x > y`, arrows and markup
+   written out on purpose (with its own `<`) stay as they are. Raised or
+   lowered tspans become superscript or subscript characters (x², H₂O)
+   when every character has one, and stay as written otherwise (a fit
+   class such as H7). CAD codes become their symbols (`<MOD-DIAM>` ⌀,
+   `<HOLE-DEPTH>` ↧).
    Board text cannot turn: text turned up to 17° keeps its anchored edge,
    more turned text is laid level, centred where it was. The same words
    written twice in one place (a shadow, a slip) go down once.
@@ -267,9 +277,32 @@ shapes are down within about 5.
    scale for that size, so the lines of a list or a note match; no label
    shrinks below 70%. A label that still touches a label or stroke placed
    before it moves up to 0.8 em sideways or 0.4 em up or down, then
-   shrinks to 70% about its middle; if nothing clears both, it clears the
-   other labels. The lines of one note move and shrink as one, so they
-   keep their size, spacing and left edge, and never push each other.
+   shrinks to 70% about its middle. If neither alone clears it, it shrinks
+   and moves at once, within the same limits: that fits words that barely
+   fit the bubble or box they sit in, and parts a note from one beside it
+   that the model wrote it into. A small mark beside a big word only (an
+   exponent, a degree sign) is left where it is, and so is a label that
+   only touches a speck, a stroke under half an em both ways, such as a
+   dot or a stray tick. If nothing clears both,
+   it clears the other labels, over as few strokes as it can, since words
+   over words read worst. Strokes the model draws later can't be known
+   yet, so a label may still end up under an arrow drawn after it. The
+   lines of one note move and shrink as one, so they keep their size,
+   spacing and left edge, and never push each other.
+
+   The model also writes a paragraph or list as one `<text>` a line. A
+   line is taken as the next line of the one above it when they share a
+   pen (colours close enough to pass for one ink), their sizes are within
+   1.25 times each other, it sits 0.8 to 1.6 of its ems below (from where
+   its tall letters clear the baseline above, as in a paragraph), the
+   edges they are anchored by are within 2.5 em (a list item's hanging
+   indent included), and no stroke runs between them across half the
+   width they share (a box's edge, a rule, an underline). Such a line
+   then sits under the line above as the lines of one note do: it takes
+   that line's move and scale, keeps the picture's spacing to it rather
+   than being pushed off it. If it has to clear something else, it never
+   moves closer to the line above, and it still ends up no smaller than
+   70% of its size in the picture.
 
    The model sometimes writes a note again over itself, read a little
    differently ("what one" over "what ones"). Two labels whose letters
@@ -280,7 +313,9 @@ shapes are down within about 5.
    same size count (within 1.3 times): a second reading of the same
    writing comes out the same size, while a small degree sign or
    superscript beside a big number sits in its box by right. A list's
-   lines, even 0.65 em apart, overlap well under half and stay.
+   lines, even 0.65 em apart, overlap well under half and stay, and a
+   line written again sits less than 0.55 em from the one it repeats, so
+   it is never taken for the next line of a paragraph.
 7. The driver adds strokes in batches every 350 ms, grouped by one
    `groupId` and tagged in `meta.drawThis`. Each batch is one undo step.
 
