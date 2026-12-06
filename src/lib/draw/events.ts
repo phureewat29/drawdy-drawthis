@@ -32,6 +32,8 @@ export type SketchEvent =
     | { kind: "photo"; tag: string; verdict: "dropped" | "outline" | "trimmed" }
     /** A line cut where the model ran on with it to the picture's edge (see `runon.ts`), and the points cut away. */
     | { kind: "ranOn"; tag: string; points: number }
+    /** Lines drawn through read words, moved under them (see `underline.ts`). */
+    | { kind: "underlined"; tag: string; lines: number }
     /** Strokes left out as they lie on ones already drawn. */
     | { kind: "repeat"; tag: string; strokes: number }
     /** A line the word reader read from the photo, placed as a label: how sure it is of its letters, and the size it is placed at. */

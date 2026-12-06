@@ -342,6 +342,18 @@ shapes are down within about 5.
    judged by its length off the letters: a box's side that crosses a
    heading stays, and a line beside words gets no credit for their ink.
 
+   Before that check, a line the model draws through a read line's words
+   goes under them (`src/lib/draw/underline.ts`). In 29 saved drawings 95
+   lines ran through read words, most of them a heading's underline drawn
+   too high. A line is moved when it is open, its middle lies within the
+   letters' height, it runs along half their width or more, and it rises
+   less than a tenth of its run, measured on the letters' own slant. It
+   goes to a fifth of the letters' height below them, the lower edge of
+   the reader's box: on three whiteboard photos, the underlines of ten
+   headings lie 0.06 to 0.51 of that height below the letters, within
+   reach of there. The photo then keeps the line where it has an
+   underline, and drops a bar that stood for the words.
+
    The model sometimes draws the same curve three, five or ten times over.
    A stroke that lies within a quarter of its width of one already drawn
    is left out, if it has the same colour, is no wider, no stronger and no

@@ -71,7 +71,8 @@ see, such as wood grain, too.
 
 On plain paper or a whiteboard, it checks each line against the photo and
 leaves out any line the photo doesn't show. Bars, dots or blocks the
-picture model draws in place of words it has read are left out.
+picture model draws in place of words it has read are left out, and a line
+it draws through a heading goes under the heading, where the photo has it.
 A line the picture model draws twice goes onto the board once. A line it runs on with, step after even
 step to the picture's edge, is cut where those steps began. A word it
 writes both as pen strokes and as text goes on once, as text.

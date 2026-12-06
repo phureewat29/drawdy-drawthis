@@ -34,6 +34,7 @@ describe("feed lines", () => {
         [{ kind: "photo", tag: "rect", verdict: "outline" }, "photo", "rect: fill → outline, per photo"],
         [{ kind: "photo", tag: "polygon", verdict: "trimmed" }, "photo", "polygon: inkless lines dropped"],
         [{ kind: "ranOn", tag: "path", points: 38 }, "loop", "path: ran on, 38 points cut"],
+        [{ kind: "underlined", tag: "path", lines: 1 }, "text", "path: 1 line moved under words"],
         [{ kind: "repeat", tag: "path", strokes: 3 }, "skip", "path: 3 strokes drawn already"],
         [{ kind: "restated", text: "Hello", how: "twin" }, "skip", '"Hello" written twice'],
         [{ kind: "restated", text: "what one", how: "over" }, "skip", '"what one" over other words'],

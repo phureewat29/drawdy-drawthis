@@ -173,6 +173,8 @@ export const formatEvent = (e: FeedEvent): { kind: FeedKind; text: string } | nu
             return { kind: "photo", text: `${e.tag}: ${PHOTO[e.verdict]}` };
         case "ranOn":
             return { kind: "loop", text: `${e.tag}: ran on, ${plural(e.points, "point")} cut` };
+        case "underlined":
+            return { kind: "text", text: `${e.tag}: ${plural(e.lines, "line")} moved under words` };
         case "repeat":
             return { kind: "skip", text: `${e.tag}: ${plural(e.strokes, "stroke")} drawn already` };
         case "restated":

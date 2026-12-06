@@ -14,8 +14,9 @@
 - Leaves out lines the photo doesn't show, on plain paper or a whiteboard.
   A line the model draws twice goes down once, and words it writes both
   as pen strokes and as text go down once, as text. Bars, dots or blocks
-  it draws in place of words read from the photo are left out, and a small
-  solid mark must match the shape of the photo's ink.
+  it draws in place of words read from the photo are left out, a small
+  solid mark must match the shape of the photo's ink, and an underline it
+  draws through a heading goes under it.
 - Reads the photo's writing first, in a few seconds, with a word reader
   of its own. Lines it is sure of go on the board at once, as text, where
   the photo has them; the model writes the ones it doubts, where its

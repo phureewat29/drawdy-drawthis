@@ -302,6 +302,17 @@ describe("a drawing with the picture's words read", () => {
         expect(after).toEqual(["Hello world"]);
     });
 
+    it("draws a line the model puts through a read line's words under them, and tells of it", () => {
+        // The reader's box is 24 tall: its letters fill the rows from 23.6 to 40.4, and the box ends at 44.
+        const reading = readingOf([box(20, 20, 200, 24), "Hello world", 0.97]);
+        const events: SketchEvent[] = [];
+        const sketcher = createSketcher({ frame: FRAME, theme: "light", reading, onEvent: (e) => events.push(e) });
+        const { strokes } = sketcher.feed(`${head}<path d="M20 32H220" stroke="#000" stroke-width="2" stroke-dasharray="6 4"/>${line}</svg>`);
+        const [underline] = strokes.filter((stroke) => stroke.points.every(([, y]) => y < 100));
+        for (const [, y] of underline.points) expect(y).toBeCloseTo(43.76);
+        expect(events.filter((e) => e.kind === "underlined")).toEqual([{ kind: "underlined", tag: "path", lines: 1 }]);
+    });
+
     it("writes each read line once, however often the drawing is finished", () => {
         const sketcher = createSketcher({ frame: FRAME, theme: "light", reading: readingOf([box(20, 20, 200, 24), "Hello world", 0.97]) });
         sketcher.feed(`${head}${line}</svg>`);

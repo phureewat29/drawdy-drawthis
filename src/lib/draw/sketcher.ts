@@ -15,6 +15,7 @@ import { createLoopGuard, type Rut } from "./loops.ts";
 import { createPhotoInk, type Photo, type PhotoInk } from "./photo.ts";
 import { createRepeats, type Repeats } from "./repeats.ts";
 import { withoutRunOns } from "./runon.ts";
+import { underWords } from "./underline.ts";
 import { clearOf, copies, followParagraph, inkOf, penUnit, planPrimitive, restates, sheetOf, surfaceOf, WHITE_PAPER, type BoardTheme, type Ink, type Label, type Plan, type PlanHow, type Sheet, type Stroke } from "./plan.ts";
 import { createWords, type Mend, type ReadText, type Words } from "./words.ts";
 
@@ -172,12 +173,18 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
         emit?.({ kind: "mended", was: was.placed.text, now: text });
         return [{ line, text }];
     };
-    /** A primitive as far as it is the picture's own: a line stands up to where the model ran on with it (see `runon.ts`). */
+    /**
+     * A primitive as far as it is the picture's own, and where it belongs: a
+     * line stands up to where the model ran on with it (see `runon.ts`), and
+     * one drawn through read words goes under them (see `underline.ts`).
+     */
     const ownOf = (drawn: Primitive, tag: string, picture: Rect): Primitive => {
         if (drawn.kind !== "shape") return drawn;
         const own = withoutRunOns(drawn, picture);
         if (own !== drawn) emit?.(ranOnEvent(tag, drawn, own));
-        return own;
+        const clear = underWords(own, words?.letters() ?? []);
+        if (clear !== own) emit?.({ kind: "underlined", tag, lines: clear.outline.filter((line, i) => line !== own.outline[i]).length });
+        return clear;
     };
 
     /** Where a read line's handwriting is: its box, with letters of the size the line is written at. */
