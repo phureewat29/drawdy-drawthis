@@ -57,8 +57,8 @@ see, such as wood grain, too.
 
 On plain paper or a whiteboard, it checks each line against the photo and
 leaves out any line the photo doesn't show. A line the picture model draws
-twice goes onto the board once, and so do words it writes both as pen
-strokes and as text: only the text goes on.
+twice goes onto the board once. A word it writes both as pen strokes and
+as text goes on once, as text.
 
 ### Picks pens that show
 

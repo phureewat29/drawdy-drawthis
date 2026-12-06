@@ -137,7 +137,7 @@ const runWebview = async (html: string): Promise<{ posted: string[]; errors: str
         }),
     });
     dom.window.eval(script);
-    const run = { id: "r1", shapes: 12, elements: 140, startedAt: Date.now() - 65_000, onBoard: true };
+    const run = { id: "r1", shapes: 12, elements: 140, labels: 12, startedAt: Date.now() - 65_000, onBoard: true };
     for (const message of [
         { type: "setup", needed: true },
         { type: "setup", needed: false },
@@ -169,7 +169,7 @@ try {
     else fail(`webview never reported ready (posted: ${posted.join(", ") || "nothing"})`);
     if (errors.length === 0) pass("panel renders a first session without errors");
     else fail(`panel threw: ${errors.join("; ")}`);
-    if (posted.includes("draw") && text.includes("Done · 140 strokes in 1:05")) pass("panel shows the drawing and sends Draw");
+    if (posted.includes("draw") && text.includes("Done · 128 strokes, 12 labels in 1:05")) pass("panel shows the drawing and sends Draw");
     else fail(`panel did not show the drawing or send Draw (posted: ${posted.join(", ")})`);
     if (text.includes("0:03.2modelfirst SVG after 3.2 s")) pass("panel shows the drawing's live feed");
     else fail("panel did not show the drawing's live feed");

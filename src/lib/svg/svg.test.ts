@@ -266,13 +266,76 @@ describe("streaming document", () => {
         const stream = createSvgStream();
         const nodes = stream.feed(`<svg viewBox="0 0 100 100"><defs>
             <pattern id="ink" width="20" height="20" patternUnits="userSpaceOnUse"><rect width="20" height="20" fill="#9b4d40"/><path d="M1 4h9" stroke="#b38c64"/></pattern>
-            <pattern id="ruled" width="100" height="10" patternUnits="userSpaceOnUse"><path d="M0 10H100" fill="none" stroke="#a8c4d1"/></pattern>
+            <pattern id="ruled" width="100" height="10" patternUnits="userSpaceOnUse"><path d="M0 10H100" fill="none" stroke="#a8c4d1" opacity=".4"/></pattern>
             </defs><rect width="50" height="50" fill="url(#ink)"/><rect width="50" height="50" fill="url(#ruled)"/></svg>`);
         const reader = createSceneReader({ byId: (id) => stream.byId(id), rootMatrix: IDENTITY, tolerance: 0.5 });
         const [solid, lines] = nodes.map((n) => (reader.primitivesOf(n) as ShapePrimitive[])[0].fill);
         expect(solid).toEqual({ color: "#9b4d40", alpha: 1 });
         expect(lines?.color).toBe("#a8c4d1");
         expect(lines?.alpha).toBeLessThan(0.5);
+        expect(lines?.hatch).toBeUndefined();
+    });
+    it("draws in ink a line given a pen's width but no colour, as the model meant", () => {
+        const stream = createSvgStream();
+        const nodes = stream.feed(
+            `<svg viewBox="0 0 100 100"><defs><g id="arrow"><path d="M0 0H9"/></g></defs>` +
+                `<g fill="none" stroke-linecap="round" stroke-width="2"><path d="M10 10H90"/><use href="#arrow" x="5"/></g>` +
+                `<line x1="0" y1="50" x2="90" y2="50" stroke-dasharray="4 2"/></svg>`
+        );
+        const reader = createSceneReader({ byId: stream.byId, rootMatrix: IDENTITY, tolerance: 0.5 });
+        const shapes = nodes.flatMap((n) => reader.primitivesOf(n) as ShapePrimitive[]);
+        expect(shapes).toHaveLength(3);
+        for (const shape of shapes) expect(shape).toMatchObject({ fill: null, uncoloured: true, stroke: { paint: { color: "#000000", alpha: 1 } } });
+        expect(shapes[0].stroke?.width).toBe(2);
+    });
+    it("leaves alone what is painted, or told to draw no line, or hidden", () => {
+        const stream = createSvgStream();
+        const nodes = stream.feed(
+            `<svg viewBox="0 0 100 100"><g stroke-width="3"><path d="M0 0H9V9Z"/></g>` +
+                `<g fill="none" stroke="none" stroke-width="2"><path d="M10 10H90"/></g>` +
+                `<g fill="none" stroke-width="2" opacity="0"><path d="M10 20H90"/></g>` +
+                `<g stroke="#e33"><path fill="none" stroke-width="2" d="M10 30H90"/></g>` +
+                `<path fill="none" d="M10 40H90"/></svg>`
+        );
+        const reader = createSceneReader({ byId: stream.byId, rootMatrix: IDENTITY, tolerance: 0.5 });
+        expect(nodes).toHaveLength(5);
+        const [filled, none, hidden, red, bare] = nodes.map((n) => reader.primitivesOf(n) as ShapePrimitive[]);
+        expect(filled[0]).toMatchObject({ fill: { color: "#000000" }, stroke: null });
+        expect(filled[0].uncoloured).toBeUndefined();
+        expect([none, hidden, bare]).toEqual([[], [], []]);
+        expect(red[0].stroke?.paint.color).toBe("#ee3333");
+        expect(red[0].uncoloured).toBeUndefined();
+    });
+    it("reads a pattern of parallel lines as hatching, at its slant and spacing", () => {
+        const stream = createSvgStream();
+        const nodes = stream.feed(`<svg viewBox="0 0 100 100"><defs>
+            <pattern id="turned" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0V8" stroke="#123456" opacity=".5"/></pattern>
+            <pattern id="slant" width="8" height="8" patternUnits="userSpaceOnUse"><path d="M-1 1 1-1M0 8 8 0M7 9 9 7" stroke="#222"/></pattern>
+            </defs><rect width="50" height="50" fill="url(#turned)"/><rect width="50" height="50" fill="url(#slant)" transform="scale(2)"/></svg>`);
+        const reader = createSceneReader({ byId: (id) => stream.byId(id), rootMatrix: IDENTITY, tolerance: 0.5 });
+        const [turned, slant] = nodes.map((n) => (reader.primitivesOf(n) as ShapePrimitive[])[0].fill);
+        expect(turned).toMatchObject({ color: "#123456", alpha: 0.5 });
+        expect(turned?.hatch?.angle).toBeCloseTo(135);
+        expect(turned?.hatch?.spacing).toBeCloseTo(8);
+        // Only the long middle line lies in the tile: rows 8/√2 apart, twice that once the rect is scaled.
+        expect(slant).toMatchObject({ color: "#222222", alpha: 1 });
+        expect(slant?.hatch?.angle).toBeCloseTo(-45);
+        expect(slant?.hatch?.spacing).toBeCloseTo((2 * 8) / Math.SQRT2);
+    });
+    it("keeps other patterns a tint: grain, dots, a grid, a backdrop, a tile sized by the shape", () => {
+        const stream = createSvgStream();
+        const patterns = [
+            `<pattern id="p0" width="9" height="9" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#777"/></pattern>`,
+            `<pattern id="p1" width="9" height="9" patternUnits="userSpaceOnUse"><path d="M0 0H9M0 0V9" stroke="#777"/></pattern>`,
+            `<pattern id="p2" width="9" height="9" patternUnits="userSpaceOnUse"><rect width="9" height="9" fill="#53652a"/><path d="M2 0V9" stroke="#86914a"/></pattern>`,
+            `<pattern id="p3" width=".1" height=".1"><path d="M0 0V1" stroke="#777"/></pattern>`,
+        ];
+        const nodes = stream.feed(`<svg viewBox="0 0 100 100"><defs>${patterns.join("")}</defs>${patterns.map((_, i) => `<rect width="50" height="50" fill="url(#p${i})"/>`).join("")}</svg>`);
+        const reader = createSceneReader({ byId: (id) => stream.byId(id), rootMatrix: IDENTITY, tolerance: 0.5 });
+        const fills = nodes.map((n) => (reader.primitivesOf(n) as ShapePrimitive[])[0].fill);
+        expect(fills.map((f) => f?.hatch)).toEqual([undefined, undefined, undefined, undefined]);
+        expect(fills[2]).toEqual({ color: "#53652a", alpha: 1 });
+        expect(fills[1]?.alpha).toBeLessThan(0.5);
     });
     it("applies <style> rules: over attributes, under the style attribute", () => {
         const stream = createSvgStream();

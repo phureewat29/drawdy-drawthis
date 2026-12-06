@@ -125,6 +125,7 @@ export const createRunner = (deps: RunnerDeps): Runner => {
                 phase: "reading",
                 shapes: 0,
                 elements: 0,
+                labels: 0,
                 startedAt,
                 onBoard: false,
             },
@@ -170,6 +171,7 @@ export const createRunner = (deps: RunnerDeps): Runner => {
                     const strokes = batch.filter((e) => e.type === "freedraw").length;
                     added.strokes += strokes;
                     added.labels += batch.length - strokes;
+                    run.info.labels = added.labels;
                     feed.push({ kind: "batch", strokes, labels: batch.length - strokes, total: run.ids.length });
                 }
                 tell();

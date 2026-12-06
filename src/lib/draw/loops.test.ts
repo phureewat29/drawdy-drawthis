@@ -104,6 +104,29 @@ describe("loop guard", () => {
         expect(watch(svg).rut).toBeNull();
     });
 
+    it("cuts one tag that goes over its own line again and again long before it runs to 3,000 characters", () => {
+        // A box's bottom edge written as tiny dashes, back and forth across its 35 units, in one path that never ends.
+        const dashes = Array.from({ length: 400 }, (_, i) => {
+            const x = 777 + ((i * 3) % 33);
+            return `M${x} 428 ${x + 2} 428`;
+        });
+        const before = OPEN + `<path d="M760 400H820V428H760Z" fill="none" stroke="#e0c"/>\n`;
+        const svg = before + `<path d="${dashes.join("")}`;
+        const { rut, fed } = watch(svg);
+        expect(rut).toMatchObject({ kind: "runaway", at: before.length });
+        expect(fed - before.length).toBeLessThan(1600);
+    });
+
+    it("lets a long tag run on while its line keeps going somewhere new", () => {
+        // A dotted line written as dots, one path of 2,500 characters: each dot is new ink.
+        const dots = Array.from({ length: 160 }, (_, i) => `M${40 + i * 5} 300 ${40 + i * 5} 300`).join("");
+        const row = Array.from({ length: 120 }, (_, i) => `M${40 + i * 8} 500Q${43 + i * 8} 494 ${46 + i * 8} 500`).join("");
+        const svg = OPEN + `<path d="${dots}" stroke="#000"/>\n<path d="${row}" stroke="#000"/>\n</svg>`;
+        expect(dots.length).toBeGreaterThan(2400);
+        expect(dots.length).toBeLessThan(3000);
+        expect(watch(svg).rut).toBeNull();
+    });
+
     it("notices writing that never gets drawn, and closes <defs> after its last whole child", () => {
         const hex = (n: number) => `#${(n % 4096).toString(16).padStart(3, "0")}`;
         const colours = Array.from({ length: 130 }, (_, i) => gradient(`g${i}`, hex(i * 37), hex(i * 53)));

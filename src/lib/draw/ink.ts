@@ -45,14 +45,19 @@ export const traceOf = (lines: Polyline[], sizes: { smallest: number; largest: n
 };
 
 const cellsOf = (trace: Trace, grid: TraceGrid): Set<number> => {
-    if (trace.cells) return trace.cells;
+    trace.cells ??= inkCells(trace.lines, grid);
+    return trace.cells;
+};
+
+/** The cells of `grid` that `lines` pass through. */
+export const inkCells = (lines: readonly Polyline[], grid: TraceGrid): Set<number> => {
     const cells = new Set<number>();
     const mark = (x: number, y: number) => {
         const column = Math.floor((x - grid.x) / grid.size) + REACH;
         const row = Math.floor((y - grid.y) / grid.size) + REACH;
         if (column > 0 && row > 0 && column < COLUMNS - 1 && row < COLUMNS - 1) cells.add(row * COLUMNS + column);
     };
-    for (const { points, closed } of trace.lines) {
+    for (const { points, closed } of lines) {
         if (points.length === 0) continue;
         mark(points[0][0], points[0][1]);
         const ends = closed && points.length > 1 ? points.length + 1 : points.length;
@@ -63,7 +68,6 @@ const cellsOf = (trace: Trace, grid: TraceGrid): Set<number> => {
             for (let k = 1; k <= steps; k++) mark(a[0] + ((b[0] - a[0]) * k) / steps, a[1] + ((b[1] - a[1]) * k) / steps);
         }
     }
-    trace.cells = cells;
     return cells;
 };
 

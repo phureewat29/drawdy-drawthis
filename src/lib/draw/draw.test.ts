@@ -248,6 +248,27 @@ describe("plan", () => {
         expect(planPrimitive(shape("#dbe9f7", square(100, 100, 200), "#000000"), 0, ON_PAPER()).strokes).toHaveLength(1);
     });
 
+    it("draws a hatch pattern as hatching at its own slant, with no edge the picture never drew", () => {
+        const hatched = { ...shape("#ef3c32", square(100, 100, 200)), fill: { color: "#ef3c32", alpha: 1, hatch: { angle: 131, spacing: 12 } } };
+        const strokes = planPrimitive(hatched, 0, ON_PAPER()).strokes;
+        expect(strokes.length).toBeGreaterThan(0);
+        // Each stroke zig-zags along rows at the pattern's slant, and none runs round the square's edge.
+        const slants = strokes.flatMap((st) => st.points.slice(1).map((p, i) => [p[0] - st.points[i][0], p[1] - st.points[i][1]]));
+        const longest = slants.reduce((a, b) => (Math.hypot(b[0], b[1]) > Math.hypot(a[0], a[1]) ? b : a));
+        expect(Math.abs(Math.sin(Math.atan2(longest[1], longest[0]) - (131 * Math.PI) / 180))).toBeLessThan(0.05);
+        const level = slants.filter(([dx, dy]) => Math.abs(dy) < 0.01 * Math.abs(dx) && Math.abs(dx) > 50);
+        expect(level).toEqual([]);
+        const pen = planPrimitive(shape("#ef3c32", square(100, 100, 200)), 0, ON_PAPER()).strokes[0].color;
+        expect(strokes.every((st) => st.color === pen)).toBe(true);
+        // Never closer than the board's own hatching, however fine the pattern.
+        const fine = planPrimitive({ ...hatched, fill: { ...hatched.fill, hatch: { angle: 45, spacing: 0.5 } } }, 0, ON_PAPER()).strokes;
+        expect(ink(fine)).toBeLessThan(2 * ink(planPrimitive(shape("#cc0000", square(100, 100, 200)), 0, ON_PAPER()).strokes));
+        // Hatching over most of the picture is its paper: no hatching, and no new surface for what follows.
+        const page = { ...hatched, outline: [{ points: square(0, 0, 600), closed: true }], fill: { ...hatched.fill, color: "#a8c4d1" } };
+        expect(planPrimitive(page, 0, ON_PAPER()).strokes).toEqual([]);
+        expect(surfaceOf(page, FRAME, "#ffffff")).toBeNull();
+    });
+
     it("leaves out the paper, the board or the page the picture is drawn on", () => {
         for (const color of ["#ffffff", "#d8dadc", "#1f3a2c", "#020204"]) {
             const surface = shape(color, square(0, 0, 600));
@@ -373,6 +394,16 @@ describe("sketcher", () => {
         expect({ strokes: parts.flatMap((p) => p.strokes), labels: parts.flatMap((p) => p.labels) }).toEqual(whole);
         expect(sketcher.elements()).toBe(3);
         expect(sketcher.finished()).toBe(true);
+    });
+
+    it("sets the size text is written at from the first text of a size long enough to tell, not a lone letter", () => {
+        const sizeOf = (svg: string) => createSketcher({ frame: FRAME, theme: "light" }).feed(`<svg viewBox="0 0 600 600">${svg}</svg>`).labels.at(-1)!.fontSize;
+        const line = `<text x="40" y="300" font-size="16" textLength="300">Recreate this content at a new page</text>`;
+        const alone = sizeOf(line);
+        for (const letters of ["W", "i", "X2"]) expect(sizeOf(`<text x="40" y="100" font-size="16">${letters}</text>${line}`)).toBeCloseTo(alone);
+        // A first text long enough to tell still sets it for the rest of its size.
+        const first = sizeOf(`<text x="40" y="100" font-size="16">Wide</text>`);
+        expect(sizeOf(`<text x="40" y="100" font-size="16">Wide</text>${line}`)).toBeCloseTo(first);
     });
 
     it("fits the canvas inside the frame, centred", () => {
@@ -668,7 +699,7 @@ describe("sketcher", () => {
     it("notices one tag that never ends", () => {
         const sketcher = createSketcher({ frame: FRAME, theme: "light" });
         // A long tag that ends short of the limit is fine, however it streams in.
-        const svg = `<svg viewBox="0 0 1024 1024"><path d="M97 217${"L111 220".repeat(360)}Z"/>`;
+        const svg = `<svg viewBox="0 0 1024 1024"><path d="M97 217${Array.from({ length: 360 }, (_, i) => `L${111 + i * 2} ${220 + (i % 7)}`).join("")}Z"/>`;
         for (let i = 0; i < svg.length; i += 24) sketcher.feed(svg.slice(i, i + 24));
         expect(sketcher.rut()).toBeNull();
         sketcher.feed(`<path d="M97 217`);

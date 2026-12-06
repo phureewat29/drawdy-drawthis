@@ -128,7 +128,16 @@ shapes are down within about 5.
    average colour, marked as shaded: photos light their paper and boards
    with gradients. A pattern becomes a light tint of its ink, unless it
    first paints a backdrop over its whole tile (brush ink, cinnabar), which
-   makes it that backdrop's colour.
+   makes it that backdrop's colour. A pattern of parallel straight lines
+   and nothing else, at half opacity or more (a plan's section hatch, a
+   sketch's shading), becomes hatching instead, at the slant and spacing
+   its lines take on the board. Fainter lines are texture, such as a page's
+   printed rules, and stay a tint.
+   A shape with no fill and no stroke colour, whose own style or a group's
+   gives it a pen's width, caps, joins or dashes, is a line whose colour
+   the model left out: it is drawn in ink, and a photo picks its pen or
+   drops it where it shows no ink along it. A shape told `stroke="none"`,
+   or hidden, still draws nothing.
 4. The planner (`plan.ts`) decides how to draw each shape by itself,
    judging it against the surface under it: white paper at first, then the
    latest whiteboard, sheet or backdrop the picture lays down. A fill
@@ -162,6 +171,15 @@ shapes are down within about 5.
      3.5 pens, and an edge;
    - anything else is hatched at about 45°, more sparsely and lightly over
      large areas, and outlined.
+
+   A hatch pattern is hatched at its own slant and spacing, but never closer
+   than the board's own hatching, more sparsely and lightly over large areas
+   too, with no outline, as the picture draws none. One that covers 40% of
+   the drawing is its paper, judged as above. On a photo, the hatching
+   stays only where the photo's inside is a quarter ink or more, as for
+   other fills (see below). Where the photo is bare, as in a room the
+   picture gives a wood floor that the photo leaves plain, the hatching
+   goes and no outline takes its place.
 
    Outlines are clipped to the drawing's area and simplified
    (Ramer-Douglas-Peucker). Hatching joins each scanline to the next while
@@ -272,14 +290,21 @@ shapes are down within about 5.
    `<HOLE-DEPTH>` ↧).
    Board text cannot turn: text turned up to 17° keeps its anchored edge,
    more turned text is laid level, centred where it was. The same words
-   written twice in one place (a shadow, a slip) go down once.
+   written twice in one place (a shadow, a slip) go down once. A line of 4
+   words or more that the picture already wrote elsewhere, word for word,
+   and now writes at 90% of that size or less, is left out: the model lost
+   its place and copied a line into room other words need. Short labels
+   ("Step 1") repeat on purpose, and a picture that names two things alike
+   writes them the same size.
 
    Drawdy's handwriting font is wider than most picture fonts, so each
    label is fitted to the room its words take in the picture: its
    `textLength`, or 0.55 em a character (a full em for CJK). Widths come
-   from the font's own advance table. The first text of each size sets
-   the scale for that size, so the lines of a list or a note match; no
-   label shrinks below 70%. A label that still touches a label or stroke
+   from the font's own advance table. The first text of each size with 3
+   letters or more, spaces aside, sets the scale for that size, so the
+   lines of a list or a note match; one or two letters say too little of
+   how wide the picture's font runs ("W" is nearly three times as wide as
+   "i"), so they don't set it. No label shrinks below 70%. A label that still touches a label or stroke
    placed before it moves up to 0.8 em sideways or 0.4 em up or down,
    then shrinks to 70%: toward the edge it is anchored by first, so a
    list's line keeps the list's edge, then about its middle. If neither
@@ -394,7 +419,12 @@ signs of it:
   scalloped edges, as each bump starts where the last ended. Real pictures
   have at most 2 copies of a stroke along a line.
 - **One endless tag.** A tag runs past 3,000 characters (real ones stay
-  under about 1,500).
+  under about 1,500). Sooner, a shape's tag past 1,000 characters is looked
+  at every 500: if its line has reached fewer than 4 new cells of the ink
+  grid in the last 500 characters, the model is going over the same curve
+  in one path, and the tag is cut where it began. Real long tags, such as
+  a row of handwriting or a dotted line written as one path, reach 24 new
+  cells or more in every 500.
 - **Nothing drawn.** It writes 16,000 characters with nothing drawn,
   counting from the last thing drawn or the end of `<defs>`. Photos of
   notes and plans stay under about 2,500, but a picture's `<defs>` can run
@@ -438,6 +468,10 @@ the drawing.
 top-aligned, with a gap of 8% of the picture's size. Anything in the way
 pushes it further right (frames don't count, their contents do). The camera
 then frames both.
+
+**Status line.** The panel's status counts what the drawing put on the
+board as the feed's summary does, strokes and labels apart: "Done · 195
+strokes, 49 labels in 7:07".
 
 **Live feed.** Under its status line, the panel shows a log of the
 drawing: one line for each thing that happens, made where it happens. It

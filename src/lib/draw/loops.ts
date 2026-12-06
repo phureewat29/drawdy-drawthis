@@ -15,7 +15,7 @@ import { canvasOf, fitViewBox, IDENTITY, multiply, parseTransform, parseViewBox,
 import { createXmlTokenizer, type XmlEvent } from "../svg/xml.ts";
 import { boundsOf, type Rect } from "./geometry.ts";
 import { glyphsOf, sameGlyph, type Glyph } from "./glyphs.ts";
-import { sameTrace, traceOf, type Trace, type TraceGrid } from "./ink.ts";
+import { inkCells, sameTrace, traceOf, type Trace, type TraceGrid } from "./ink.ts";
 
 export type Rut = {
     /**
@@ -61,6 +61,15 @@ const STALL = 16000;
  * about 1,500.
  */
 const RUNAWAY_TAG = 3000;
+/**
+ * A tag's line is watched from `from` characters on, as the model may be
+ * going over it again and again: each `step` characters written after that
+ * must take its ink onto at least `cells` new cells of the ink grid (four
+ * cells: eight units of new line on a 1024 canvas), or it is a runaway too.
+ * Real long tags, such as a row of handwriting or a dotted line written as
+ * one path, take 24 or more new cells in every 500 characters.
+ */
+const RETRACE = { from: 1000, step: 500, cells: 4 } as const;
 /** The canvas size the model usually draws on; numbers one unit apart on it count as the same. */
 const USUAL_CANVAS = 1024;
 /**
@@ -118,6 +127,8 @@ const NAMES = new Set(["id", "xml:id", "class", "name", "data-name", "inkscape:l
 /** Elements whose children are parts of them, counted with them rather than alone. */
 const COMPOUND = new Set(["text", "tspan", "textPath", "linearGradient", "radialGradient", "filter"]);
 const TEXTUAL = new Set(["text", "tspan", "textPath"]);
+/** The attribute that holds a shape's line in a tag still being written, and its value so far. */
+const LINE_SO_FAR = /\s(d|points)\s*=\s*"([^"]*)/;
 /** References and colours stay as written; other numbers come out, to compare with a little slack. */
 const TOKEN = /(#[\w.:-]+|url\([^)]*\))|-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi;
 
@@ -449,6 +460,37 @@ export const createLoopGuard = (): LoopGuard => {
         return { kind: "stall", tag: null, at, close: closing(container) };
     };
 
+    /** The tag being written, once watched (see RETRACE): where it starts, how long it was when last looked at, and its ink then. */
+    let watched = { at: -1, length: 0, cells: 0 };
+
+    /** The ink grid cells of the line in `tag`, a shape's tag still being written, or null if it is no such tag. */
+    const lineSoFar = (tag: string): number | null => {
+        const name = /^<\s*([\w:-]+)/.exec(tag)?.[1];
+        const [, attribute, value] = LINE_SO_FAR.exec(tag) ?? [];
+        if (!name || !SHAPE_ELEMENTS.has(name) || attribute === undefined) return null;
+        // A number cut off at the end would put a point where the model never meant one.
+        const written = { [attribute]: value.replace(/[\d.eE+-]+$/, "") };
+        const lines = flatten(transformSubpaths(outlineOf(name, written), stack.at(-1)?.matrix ?? IDENTITY), hair);
+        return inkCells(lines, grid).size;
+    };
+
+    /**
+     * Whether the tag being written, `pending`, has gone over its own line
+     * for the last RETRACE.step characters, taking its ink nowhere new: one
+     * curve written over and over in one path, which only the length of a
+     * runaway would catch, much later.
+     */
+    const retraced = (pending: string): boolean => {
+        const at = fed - pending.length;
+        if (watched.at !== at) watched = { at, length: 0, cells: 0 };
+        if (pending.length < watched.length + RETRACE.step || pending.length < RETRACE.from - RETRACE.step) return false;
+        const cells = lineSoFar(pending);
+        const looked = watched.length > 0 && pending.length >= RETRACE.from;
+        const grew = (cells ?? 0) - watched.cells;
+        watched = { at, length: pending.length, cells: cells ?? 0 };
+        return cells !== null && looked && grew < RETRACE.cells;
+    };
+
     const step = (chunk: string): Rut | null => {
         fed += chunk.length;
         for (const event of tokenizer.feed(chunk)) {
@@ -488,8 +530,8 @@ export const createLoopGuard = (): LoopGuard => {
                 if (found) return found;
             }
         }
-        const pending = tokenizer.pending().length;
-        if (pending > RUNAWAY_TAG) return { kind: "runaway", tag: null, at: fed - pending, close: closing(stack.at(-1) ?? null) };
+        const pending = tokenizer.pending();
+        if (pending.length > RUNAWAY_TAG || retraced(pending)) return { kind: "runaway", tag: null, at: fed - pending.length, close: closing(stack.at(-1) ?? null) };
         return fed - stallFrom > STALL ? stall() : null;
     };
 

@@ -496,7 +496,7 @@ export const createPhotoInk = (photo: Photo, drawing: Rect): PhotoInk => {
      * photo under them is too mixed.
      */
     const isMark = (shape: ShapePrimitive, fill: Paint, surface: string) => {
-        if (fill.shaded || difference(over(fill.color, fill.alpha, surface), surface) < CONTRAST.tint) return false;
+        if (fill.shaded || fill.hatch || difference(over(fill.color, fill.alpha, surface), surface) < CONTRAST.tint) return false;
         const rings = shape.outline.filter((l) => l.points.length >= 3).map((l) => l.points);
         const size = Math.abs(rings.reduce((s, r) => s + signedArea(r), 0));
         const edge = rings.reduce((s, r) => s + pathLength(closedPath(r)), 0);
@@ -694,11 +694,30 @@ export const createPhotoInk = (photo: Photo, drawing: Rect): PhotoInk => {
         return outline.length > 0 ? { ...shape, outline } : null;
     };
 
+    /**
+     * Whether the photo shows a hatch pattern's lines inside a shape: as much
+     * ink inside it as a kept fill needs (see OUTLINE). A shape as big as the
+     * paper is the plan's to judge (see isSurface in plan.ts).
+     */
+    const showsHatching = (shape: ShapePrimitive) => {
+        const { rings, size } = ringsOf(shape);
+        if (size >= SURFACE.paper * width * height) return true;
+        const inside = inkInside(rings);
+        return inside === null || inside >= OUTLINE.empty;
+    };
+
     const check = (primitive: Primitive, surface: string): Primitive | null => {
         if (primitive.kind !== "shape") return primitive;
         const { fill } = primitive;
         // A fill that encloses nothing (an open line SVG fills black by default) draws nothing either.
         if (!fill || fill.alpha < MIN_ALPHA || ringsOf(primitive).size === 0) return supported(primitive);
+        // A hatch pattern's lines are what the photo shows (see patternHatch in scene.ts), with no edge of their own.
+        // They stay where the photo has them, and go where it shows bare paper, as in a room the picture gives a
+        // wood floor that the photo leaves plain; the shape's own line, if it has one, is checked as any other.
+        if (fill.hatch) {
+            if (showsHatching(primitive)) return primitive;
+            return primitive.stroke ? supported({ ...primitive, fill: null }) : null;
+        }
         // Only a fill drawn solid or hatched (see plan.ts) can be the wrong one; a kept fill keeps its edge too.
         if (fill.shaded || difference(over(fill.color, fill.alpha, surface), surface) < CONTRAST.tint) return primitive;
         const outline = outlineOf(primitive, fill, surface);

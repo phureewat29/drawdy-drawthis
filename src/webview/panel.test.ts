@@ -7,7 +7,7 @@ import type { DriverToWebview, RunInfo } from "../shared/protocol.ts";
 import { panelBody } from "./markup.ts";
 import { createPanel } from "./panel.ts";
 
-const RUN: RunInfo = { id: "r1", phase: "drawing", shapes: 3, elements: 12, startedAt: Date.now(), onBoard: true };
+const RUN: RunInfo = { id: "r1", phase: "drawing", shapes: 3, elements: 12, labels: 0, startedAt: Date.now(), onBoard: true };
 const line = (text: string, t = 1234): FeedLine => ({ t, kind: "svg", text });
 
 /** A panel past setup, with a picture selected; `send` plays the driver's messages. */
@@ -77,5 +77,25 @@ describe("the live feed", () => {
         send({ type: "feed", runId: "r1", lines: [line(`"<img src=x onerror=alert(1)>" 9px → label 9px`)] });
         expect(feed.querySelector("img")).toBeNull();
         expect(feed.textContent).toContain("<img src=x onerror=alert(1)>");
+    });
+});
+
+describe("the status line", () => {
+    const status = () => document.getElementById("status-text")!.textContent;
+
+    it("counts strokes and labels apart, as the feed's summary does", () => {
+        const { send } = setup();
+        send({ type: "run", run: { ...RUN, elements: 244, labels: 49 } });
+        expect(status()).toBe("Drawing · 195 strokes, 49 labels");
+        send({ type: "run", run: { ...RUN, elements: 244, labels: 49, phase: "done", endedAt: RUN.startedAt + 427_000 } });
+        expect(status()).toBe("Done · 195 strokes, 49 labels in 7:07");
+    });
+
+    it("names only strokes while there are no labels, one in the singular", () => {
+        const { send } = setup();
+        send({ type: "run", run: { ...RUN, elements: 1 } });
+        expect(status()).toBe("Drawing · 1 stroke");
+        send({ type: "run", run: { ...RUN, elements: 13, labels: 1, phase: "stopped", endedAt: Date.now() } });
+        expect(status()).toBe("Stopped · 12 strokes, 1 label");
     });
 });

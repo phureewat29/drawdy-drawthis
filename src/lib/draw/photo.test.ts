@@ -236,6 +236,24 @@ describe("checking the drawing against the photo", () => {
         expect(checked.outline).toHaveLength(2);
     });
 
+    it("keeps a hatch pattern where the photo hatches, and drops it where the photo is bare", () => {
+        // Hatching drawn as upright lines in one square; the square beside it is plain paper.
+        const hatched = createPhotoInk(photoOf(400, 300, PAPER, (x, y) => (x >= 40 && x <= 120 && y >= 40 && y <= 120 && x % 4 < 2 ? "#2b2d33" : null)), DRAWING);
+        const wood = (x0: number, stroke: boolean): ShapePrimitive => ({
+            kind: "shape",
+            outline: [{ points: box(x0, 40, x0 + 80, 120), closed: true }],
+            fill: { color: "#333333", alpha: 1, hatch: { angle: 90, spacing: 4 } },
+            fillRule: "nonzero",
+            stroke: stroke ? { paint: paint("#333333"), width: 2, dash: "solid" } : null,
+        });
+        const shown = wood(40, false);
+        expect(hatched.check(shown, "#ffffff")).toBe(shown);
+        // With no line of its own, a bare room's pattern leaves nothing, not a made-up outline.
+        expect(hatched.check(wood(200, false), "#ffffff")).toBeNull();
+        // A line of its own is checked as any other: the photo has no ink along it either.
+        expect(hatched.check(wood(200, true), "#ffffff")).toBeNull();
+    });
+
     it("changes nothing where the photo is busy", () => {
         const busy = createPhotoInk(photoOf(400, 300, PAPER, (x, y) => ((x * 7 + y * 13) % 5 < 2 ? "#6a6058" : null)), DRAWING);
         const made = shape([[40, 141], [360, 139]]);

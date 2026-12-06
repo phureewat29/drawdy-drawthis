@@ -33,8 +33,8 @@ export type SketchEvent =
     | { kind: "photo"; tag: string; verdict: "dropped" | "outline" | "trimmed" }
     /** Strokes left out as they lie on ones already drawn. */
     | { kind: "repeat"; tag: string; strokes: number }
-    /** A line of text left out: written twice in one place, or over words already written. */
-    | { kind: "restated"; text: string; twin: boolean }
+    /** A line of text left out: written twice in one place, written again smaller elsewhere (see `copies`), or over words already written. */
+    | { kind: "restated"; text: string; how: "twin" | "copy" | "over" }
     /** A shape whose strokes look like writing, held for a few elements in case a label lands on it (see `lettering.ts`). */
     | { kind: "held"; tag: string; strokes: number }
     /** Held strokes drawn after all: no label landed on them in time, or the SVG ended. */
@@ -117,7 +117,7 @@ export const lineEvents = (
 ): SketchEvent[] => {
     let next = 0;
     return lines.map((line, i): SketchEvent => {
-        if (!keep[i]) return { kind: "restated", text: line.text, twin: false };
+        if (!keep[i]) return { kind: "restated", text: line.text, how: "over" };
         const after = placed[next++];
         return { kind: "label", text: after.text, written: written[i], size: after.fontSize, fit: fitOf(under[i], after, paragraph) };
     });

@@ -129,9 +129,10 @@ export type RunPhase = "reading" | "drawing" | "done" | "stopped" | "failed";
 export type RunInfo = {
     id: string;
     phase: RunPhase;
-    /** SVG elements drawn so far, and the board elements they became. */
+    /** SVG elements drawn so far, and the board elements they became, `labels` of them text. */
     shapes: number;
     elements: number;
+    labels: number;
     startedAt: number;
     /** Set once finished. */
     endedAt?: number;

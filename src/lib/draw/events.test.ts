@@ -73,7 +73,26 @@ describe("sketcher events", () => {
         expect(ofKind(events, "shape")).toHaveLength(1);
         expect(ofKind(events, "repeat")).toEqual([{ kind: "repeat", tag: "path", strokes: 1 }]);
         expect(ofKind(events, "label")).toHaveLength(1);
-        expect(ofKind(events, "restated")).toEqual([{ kind: "restated", text: "Hello", twin: true }]);
+        expect(ofKind(events, "restated")).toEqual([{ kind: "restated", text: "Hello", how: "twin" }]);
+    });
+
+    it("leaves out a long line written again smaller somewhere else, so it doesn't crowd out the words that belong there", () => {
+        const events = eventsOf(
+            `<svg viewBox="0 0 600 600"><text x="300" y="100" font-size="20">Find the underlying issue</text>` +
+                `<text x="40" y="380" font-size="14" transform="translate(0 20)">Find the underlying issue</text>` +
+                `<text x="40" y="400" font-size="18">Step 2</text></svg>`
+        );
+        expect(ofKind(events, "restated")).toEqual([{ kind: "restated", text: "Find the underlying issue", how: "copy" }]);
+        expect(ofKind(events, "label").map((l) => l.text)).toEqual(["Find the underlying issue", "Step 2"]);
+    });
+
+    it("keeps short labels a picture repeats, and long ones written again as large", () => {
+        const events = eventsOf(
+            `<svg viewBox="0 0 600 600"><text x="40" y="100" font-size="20">Step 1</text><text x="40" y="300" font-size="12">Step 1</text>` +
+                `<text x="300" y="100" font-size="16">: suggested promoting signal</text><text x="300" y="132" font-size="16">: suggested promoting signal</text></svg>`
+        );
+        expect(ofKind(events, "restated")).toEqual([]);
+        expect(ofKind(events, "label")).toHaveLength(4);
     });
 
     it("tells where the loop guard cut, once", () => {
@@ -132,7 +151,7 @@ describe("event builders", () => {
         expect(lineEvents(lines, [12, 12, 12, 12], lines, [true, true, false, true], placed, false)).toEqual([
             { kind: "label", text: "a", written: 12, size: 10, fit: "kept" },
             { kind: "label", text: "b", written: 12, size: 10, fit: "moved" },
-            { kind: "restated", text: "c", twin: false },
+            { kind: "restated", text: "c", how: "over" },
             { kind: "label", text: "d", written: 12, size: 8, fit: "shrunk" },
         ]);
         expect(lineEvents([lines[0]], [12], [lines[0]], [true], [lines[0]], true)[0]).toMatchObject({ fit: "paragraph" });

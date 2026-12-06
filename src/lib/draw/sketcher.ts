@@ -13,7 +13,7 @@ import { createLettering, type Lettering } from "./lettering.ts";
 import { createLoopGuard, type Rut } from "./loops.ts";
 import { createPhotoInk, type Photo, type PhotoInk } from "./photo.ts";
 import { createRepeats, type Repeats } from "./repeats.ts";
-import { clearOf, followParagraph, inkOf, penUnit, planPrimitive, restates, sheetOf, surfaceOf, WHITE_PAPER, type BoardTheme, type Ink, type Label, type Plan, type PlanHow, type Sheet, type Stroke } from "./plan.ts";
+import { clearOf, copies, followParagraph, inkOf, penUnit, planPrimitive, restates, sheetOf, surfaceOf, WHITE_PAPER, type BoardTheme, type Ink, type Label, type Plan, type PlanHow, type Sheet, type Stroke } from "./plan.ts";
 
 export type { SketchEvent } from "./events.ts";
 
@@ -47,6 +47,13 @@ const TOLERANCE = 0.35;
 
 /** How far from 1:1 a canvas may be and still count as square. */
 const SQUARE = 0.02;
+
+/**
+ * Characters, spaces aside, a text needs to set the scale for its size: one
+ * or two letters say little about how wide the picture's font runs ("A" is
+ * nearly three times as wide as "i" in the board's handwriting).
+ */
+const SCALE_LETTERS = 3;
 
 /**
  * The part of the model's canvas that holds the picture. The model reads
@@ -107,12 +114,12 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
     const written: Label[] = [];
     /** Strokes drawn so far, for labels to keep clear of. */
     const ink: Ink[] = [];
-    /** The scale text of each size is written at: the first text of a size sets it (see `textScale`). */
+    /** The scale text of each size is written at: the first text of a size long enough to tell sets it (see SCALE_LETTERS). */
     const scales = new Map<number, number>();
-    const textScale = (fontSize: number, wanted: number) => {
+    const textScale = (fontSize: number, wanted: number, text: string) => {
         const size = Math.round(fontSize * 2) / 2;
-        if (!scales.has(size)) scales.set(size, wanted);
-        return scales.get(size)!;
+        if (!scales.has(size) && [...text.replace(/\s/g, "")].length >= SCALE_LETTERS) scales.set(size, wanted);
+        return scales.get(size) ?? wanted;
     };
     /** Takes the ink of strokes a label dropped off what labels keep clear of. */
     const takeBack = (dropped: readonly Ink[]) => {
@@ -181,8 +188,8 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
                 }
                 if (fresh.length < plan.strokes.length) emit?.({ kind: "repeat", tag: node.name, strokes: plan.strokes.length - fresh.length });
                 for (const label of plan.labels) {
-                    if (isTwin(label)) {
-                        emit?.({ kind: "restated", text: label.text, twin: true });
+                    if (isTwin(label) || copies(label, written)) {
+                        emit?.({ kind: "restated", text: label.text, how: isTwin(label) ? "twin" : "copy" });
                         continue;
                     }
                     lines.push(label);

@@ -100,6 +100,13 @@ const RUT: Record<Rut["kind"], string> = {
     stall: "writing with nothing drawn",
 };
 
+/** Why a line of text was left out, by how it restates words already placed. */
+const RESTATED_WHY: Record<Extract<SketchEvent, { kind: "restated" }>["how"], string> = {
+    twin: "twice in one place, kept once",
+    copy: "written again smaller, left out",
+    over: "over earlier words, left out",
+};
+
 const ENGINE_PRECISION = { fp16: "half precision", fp32: "full precision" } as const;
 
 const engineLine = (state: EngineState): { kind: FeedKind; text: string } | null => {
@@ -158,7 +165,7 @@ export const formatEvent = (e: FeedEvent): { kind: FeedKind; text: string } | nu
         case "repeat":
             return { kind: "skip", text: `${e.tag}: ${plural(e.strokes, "stroke")} on top of earlier ones, skipped` };
         case "restated":
-            return { kind: "skip", text: e.twin ? `text ${quote(e.text)} twice in one place, kept once` : `text ${quote(e.text)} over earlier words, left out` };
+            return { kind: "skip", text: `text ${quote(e.text)} ${RESTATED_WHY[e.how]}` };
         case "held":
             return { kind: "skip", text: `${e.tag}: ${plural(e.strokes, "stroke")} shaped like letters, held in case words land on them` };
         case "released":

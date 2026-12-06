@@ -7,8 +7,9 @@
   freehand strokes, live, as its picture model writes.
 - Nothing to set: each part of the picture is drawn the way it needs. Lines
   keep their weight, narrow filled shapes such as writing and walls are
-  filled in, strong areas are hatched and pale ones outlined. The paper or
-  board, its frame, the desk and a notebook's ruled lines are left out, and
+  filled in, strong areas are hatched and pale ones outlined, and a
+  picture's own hatching keeps its slant and spacing where the photo shows
+  it. The paper or board, its frame, the desk and a notebook's ruled lines are left out, and
   so are marks too faint to see.
 - Leaves out lines the photo doesn't show, on plain paper or a whiteboard.
   A line the model draws twice goes down once, and words it writes both
@@ -24,9 +25,10 @@
 - Even pen widths. Pens grow gently with the picture's size, and a stroke
   keeps its width from end to end.
 - When the model goes round in circles, even with a new name on each copy,
-  keeps drawing over the same spot, scribbles a line of text as one squiggle
-  over and over, or writes on with nothing to draw, even copies of shapes it
-  never made, it is set back to just before to carry on, up to two times.
+  keeps drawing over the same spot, even inside one long line, scribbles a
+  line of text as one squiggle over and over, or writes on with nothing to
+  draw, even copies of shapes it never made, it is set back to just before
+  to carry on, up to two times.
 - A simple panel: **Draw This!**, then **Stop** or **Remove**. Right-click a
   picture for **Extension → Draw This!**.
 - A live log under **Stop** shows each step of a drawing as it happens: the

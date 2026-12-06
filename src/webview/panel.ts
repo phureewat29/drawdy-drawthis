@@ -47,7 +47,12 @@ export const createPanel = ({ post, document, downloadBytes }: PanelDeps): Panel
         const total = Math.max(0, Math.round(ms / 1000));
         return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
     };
-    const strokes = (n: number) => `${n.toLocaleString()} ${n === 1 ? "stroke" : "strokes"}`;
+    const count = (n: number, one: string) => `${n.toLocaleString()} ${n === 1 ? one : `${one}s`}`;
+    /** What a drawing has put on the board: its strokes, and its labels apart, as the feed's summary counts them. */
+    const made = (run: RunInfo) => {
+        const strokes = count(run.elements - run.labels, "stroke");
+        return run.labels > 0 ? `${strokes}, ${count(run.labels, "label")}` : strokes;
+    };
     const size = () => {
         const e = s.engine;
         const precision = e.phase === "idle" || e.phase === "ready" ? (e.precision ?? "fp16") : "fp16";
@@ -109,16 +114,16 @@ export const createPanel = ({ post, document, downloadBytes }: PanelDeps): Panel
                     time = elapsed;
                     break;
                 case "drawing":
-                    text = `Drawing · ${strokes(run.elements)}`;
+                    text = `Drawing · ${made(run)}`;
                     bar = null;
                     time = elapsed;
                     break;
                 case "done":
-                    text = `Done · ${strokes(run.elements)} in ${elapsed}`;
+                    text = `Done · ${made(run)} in ${elapsed}`;
                     note = run.message ?? "";
                     break;
                 case "stopped":
-                    text = `Stopped · ${strokes(run.elements)}`;
+                    text = `Stopped · ${made(run)}`;
                     note = run.message ?? "";
                     break;
                 case "failed":

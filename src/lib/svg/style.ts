@@ -31,6 +31,12 @@ export type ComputedStyle = {
     hidden: boolean;
     markerStart: string | null;
     markerEnd: string | null;
+    /**
+     * What the element and the groups around it say of its line: nothing
+     * (`unset`); a pen's width, caps, joins or dashes but never a colour, not
+     * even "none" (`uncoloured`); or a colour (`set`).
+     */
+    pen: "unset" | "uncoloured" | "set";
 };
 
 const BLACK: Rgba = { r: 0, g: 0, b: 0, a: 1 };
@@ -51,6 +57,7 @@ export const DEFAULT_STYLE: ComputedStyle = {
     hidden: false,
     markerStart: null,
     markerEnd: null,
+    pen: "unset",
 };
 
 /** Inline `style` declarations as a map; they win over attributes. */
@@ -148,6 +155,9 @@ const unit = (value: string): number | null => {
     return value.trim().endsWith("%") ? n / 100 : n;
 };
 
+/** The properties that shape a line but don't colour it. */
+const PEN_SHAPE = ["stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-dasharray"];
+
 const markerRef = (value: string): string | null | undefined => {
     if (value.trim() === "none") return null;
     return /url\(\s*['"]?#([^'")\s]+)/.exec(value)?.[1];
@@ -171,6 +181,8 @@ export const cascade = (parent: ComputedStyle, attrs: Record<string, string>): C
     if (fill) next.fill = parsePaint(fill) ?? parent.fill;
     const stroke = get("stroke");
     if (stroke) next.stroke = parsePaint(stroke) ?? parent.stroke;
+    if (stroke) next.pen = "set";
+    else if (parent.pen === "unset" && PEN_SHAPE.some((key) => get(key) !== undefined)) next.pen = "uncoloured";
     const fillOpacity = get("fill-opacity");
     if (fillOpacity) next.fillOpacity = Math.min(1, Math.max(0, unit(fillOpacity) ?? parent.fillOpacity));
     const strokeOpacity = get("stroke-opacity");

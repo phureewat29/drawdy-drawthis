@@ -35,9 +35,13 @@ import {
 
 /**
  * A colour as hex, and how opaque it ends up (colour alpha × opacities).
- * `shaded` marks a gradient: the lit paper, board or desk of a photo.
+ * `shaded` marks a gradient: the lit paper, board or desk of a photo;
+ * `hatch` a pattern of parallel lines, drawn as hatching.
  */
-export type Paint = { color: string; alpha: number; shaded?: true };
+export type Paint = { color: string; alpha: number; shaded?: true; hatch?: Hatching };
+
+/** The lines of a hatch pattern on the board (see `patternHatch`): their slant in degrees, 0 level, and the distance between them. */
+export type Hatching = { angle: number; spacing: number };
 
 export type Dash = "solid" | "dashed" | "dotted";
 
@@ -47,6 +51,8 @@ export type ShapePrimitive = {
     fill: Paint | null;
     fillRule: "nonzero" | "evenodd";
     stroke: { paint: Paint; width: number; dash: Dash } | null;
+    /** Set when the stroke is ink the SVG never coloured (see `uncolouredLine`). */
+    uncoloured?: true;
 };
 
 export type TextPrimitive = {
@@ -154,10 +160,78 @@ const patternInk = (node: SvgNode): { color: Rgba; solid: boolean } | null => {
     return walk(node, cascade(DEFAULT_STYLE, node.attrs));
 };
 
-const resolvePaint = (ref: PaintRef, style: ComputedStyle, opacity: number, byId: SceneContext["byId"]): Paint | null => {
+/** Lines of a hatch pattern may stray this far from parallel: the sine of the angle between them. */
+const PARALLEL = 0.05;
+/** Pattern lines fainter than this (opacity) are texture, as a page's printed rules or a weave, and stay a tint. */
+const HATCH_INK = 0.5;
+
+/** How much of the segment from `a` to `b` lies inside a tile `width` by `height` at the origin. */
+const lengthInTile = (a: Point, b: Point, width: number, height: number): number => {
+    const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+    let [from, to] = [0, 1];
+    // Each side of the tile cuts the segment's span short where it crosses (Liang-Barsky).
+    for (const [p, q] of [[-dx, a[0]], [dx, width - a[0]], [-dy, a[1]], [dy, height - a[1]]]) {
+        if (p === 0 && q < 0) return 0;
+        if (p < 0) from = Math.max(from, q / p);
+        if (p > 0) to = Math.min(to, q / p);
+    }
+    return to > from ? (to - from) * Math.hypot(dx, dy) : 0;
+};
+
+/**
+ * The hatching a pattern draws: parallel straight lines and nothing else, as
+ * a plan's section hatch or a sketch's shading is written. On the board it
+ * is hatching at their slant and spacing, after the pattern's own transform
+ * and `matrix`, in the colour of their pen. Null for any other pattern
+ * (paper grain, dots, a grid, a backdrop with marks), which stays a tint.
+ */
+const patternHatch = (node: SvgNode, matrix: Matrix): { color: Rgba; hatch: Hatching } | null => {
+    const [width, height] = [length(node.attrs.width), length(node.attrs.height)];
+    if (node.attrs.patternUnits !== "userSpaceOnUse" || !(width > 0 && height > 0)) return null;
+    const base = cascade(DEFAULT_STYLE, node.attrs);
+    let pen: Rgba | null = null;
+    let direction: Point | null = null;
+    let drawn = 0;
+    for (const child of node.children) {
+        const style = cascade(base, child.attrs);
+        if (!SHAPE_ELEMENTS.has(child.name) || style.stroke.kind !== "color") return null;
+        for (const { points } of flatten(outlineOf(child.name, child.attrs), 0.1)) {
+            if (points.length !== 2) return null;
+            const [a, b] = points;
+            const along = Math.hypot(b[0] - a[0], b[1] - a[1]);
+            if (along === 0) continue;
+            const unit: Point = [(b[0] - a[0]) / along, (b[1] - a[1]) / along];
+            direction ??= unit;
+            if (Math.abs(unit[0] * direction[1] - unit[1] * direction[0]) > PARALLEL) return null;
+            drawn += lengthInTile(a, b, width, height);
+        }
+        pen ??= { ...style.stroke.color, a: style.stroke.color.a * style.strokeOpacity * style.opacity };
+    }
+    if (!pen || pen.a < HATCH_INK || !direction || drawn === 0) return null;
+    // Lines `drawn` long in all fill the tile when they lie its area over that apart; the transform turns and stretches them.
+    const m = multiply(matrix, parseTransform(node.attrs.patternTransform));
+    const [dx, dy] = [m[0] * direction[0] + m[2] * direction[1], m[1] * direction[0] + m[3] * direction[1]];
+    const spacing = (((width * height) / drawn) * Math.abs(m[0] * m[3] - m[1] * m[2])) / Math.hypot(dx, dy);
+    return { color: pen, hatch: { angle: (Math.atan2(dy, dx) * 180) / Math.PI, spacing } };
+};
+
+/**
+ * The ink of a shape painted with nothing, neither fill nor stroke, that its
+ * own style or a group's gives a pen's width, caps, joins or dashes but never
+ * a colour: the model meant a line and left out its colour, as when it writes
+ * a group of pencil lines with `stroke-width` but no `stroke`. Drawn black,
+ * which becomes the board's ink; the photo picks the pen where it shows one,
+ * and drops the line where it shows no ink along it. Null for any other shape.
+ */
+const uncolouredLine = (style: ComputedStyle): Paint | null =>
+    style.pen === "uncoloured" && style.opacity * style.strokeOpacity > 0 ? { color: "#000000", alpha: style.opacity * style.strokeOpacity } : null;
+
+/** The paint `ref` stands for; `matrix` places a hatch pattern's lines on the board. */
+const resolvePaint = (ref: PaintRef, style: ComputedStyle, opacity: number, byId: SceneContext["byId"], matrix: Matrix = IDENTITY): Paint | null => {
     let color: Rgba | null = null;
     let weaken = 1;
     let shaded = false;
+    let hatch: Hatching | null = null;
     switch (ref.kind) {
         case "none":
             return null;
@@ -176,8 +250,10 @@ const resolvePaint = (ref: PaintRef, style: ComputedStyle, opacity: number, byId
                 // Most patterns are texture (paper grain, ruled lines, a grid): a light tint
                 // of their ink. One over a backdrop of its own is that backdrop's colour.
                 const ink = patternInk(server);
-                color = ink?.color ?? null;
-                weaken = ink?.solid ? 1 : 0.3;
+                const lines = patternHatch(server, matrix);
+                color = lines?.color ?? ink?.color ?? null;
+                hatch = lines?.hatch ?? null;
+                weaken = lines || ink?.solid ? 1 : 0.3;
             } else {
                 color = ref.fallback;
             }
@@ -186,7 +262,7 @@ const resolvePaint = (ref: PaintRef, style: ComputedStyle, opacity: number, byId
     if (!color) return null;
     const alpha = color.a * opacity * style.opacity * weaken;
     if (!(alpha > 0)) return null;
-    return shaded ? { color: toHex(color), alpha, shaded: true } : { color: toHex(color), alpha };
+    return { color: toHex(color), alpha, ...(shaded ? { shaded: true } : {}), ...(hatch ? { hatch } : {}) };
 };
 
 /** A number attribute set on the node or the nearest ancestor that sets it; 0 if none does. */
@@ -251,11 +327,14 @@ export const createSceneReader = (ctx: SceneContext) => {
         const outline = flatten(transformSubpaths(subpaths, m), ctx.tolerance).filter((p) => p.points.length > 0);
         // Lines and polylines are never filled.
         const fillable = node.name !== "line" && node.name !== "polyline";
-        const fill = fillable ? resolvePaint(style.fill, style, style.fillOpacity, ctx.byId) : null;
-        const strokePaint = resolvePaint(style.stroke, style, style.strokeOpacity, ctx.byId);
+        const fill = fillable ? resolvePaint(style.fill, style, style.fillOpacity, ctx.byId, m) : null;
+        const painted = resolvePaint(style.stroke, style, style.strokeOpacity, ctx.byId);
+        const guessed = fill || painted ? null : uncolouredLine(style);
+        const strokePaint = painted ?? guessed;
         const width = style.strokeWidth * meanScale(m);
         const stroke = strokePaint && width > 0 ? { paint: strokePaint, width, dash: dashOf(style.dash, width) } : null;
-        const own: Primitive[] = fill || stroke ? [{ kind: "shape", outline, fill, fillRule: style.fillRule, stroke }] : [];
+        const shape: ShapePrimitive = { kind: "shape", outline, fill, fillRule: style.fillRule, stroke, ...(guessed && stroke ? { uncoloured: true } : {}) };
+        const own: Primitive[] = fill || stroke ? [shape] : [];
         return [...own, ...markers(subpaths.length > 0 ? outline : [], style, m, depth)];
     };
 

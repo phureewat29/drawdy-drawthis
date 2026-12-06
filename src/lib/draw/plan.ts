@@ -71,10 +71,11 @@ export type PlanOptions = {
     sheets?: readonly Sheet[];
     /**
      * The scale text of this size is written at, given the scale this text
-     * wants (see FIT): the sketcher keeps one per size, so lines of one
-     * list come out the same size. Without it, each text takes its own.
+     * wants (see FIT) and its words: the sketcher keeps one per size, so
+     * lines of one list come out the same size. Without it, each text takes
+     * its own.
      */
-    textScale?: (fontSize: number, wanted: number) => number;
+    textScale?: (fontSize: number, wanted: number, text: string) => number;
     /**
      * Pens the source photo picks for this primitive's paints (see
      * `photo.ts`), keyed by paint. They change only the colour: what is
@@ -251,7 +252,8 @@ const isSurface = (fill: Paint, share: number, under: string) =>
 
 /** The surface a primitive lays down on `under`, if it is one (see SURFACE). Later shapes sit on the latest surface. */
 export const surfaceOf = (primitive: Primitive, frame: Rect, under: string): string | null => {
-    if (primitive.kind !== "shape" || !primitive.fill || primitive.fill.alpha < OPAQUE) return null;
+    // Hatching lies over what is under it, as any lines do.
+    if (primitive.kind !== "shape" || !primitive.fill || primitive.fill.alpha < OPAQUE || primitive.fill.hatch) return null;
     return isSurface(primitive.fill, fillArea(primitive, frame).share, under) ? primitive.fill.color : null;
 };
 
@@ -417,7 +419,23 @@ const planShape = (shape: ShapePrimitive, index: number, options: PlanOptions): 
         };
         const area = polylineArea(rings);
         const thickness = (2 * area) / Math.max(perimeter(rings), 1e-9);
-        if (isSurface(fill, share, surface)) {
+        if (fill.hatch && !isSurface(fill, share, surface)) {
+            // A hatch pattern (see patternHatch in scene.ts) at its own slant and spacing, never closer or heavier
+            // than the board's own hatching, with no edge the picture never drew; one over most of it is its paper.
+            note("hatch");
+            const large = share >= LARGE_REGION.share;
+            const width = PEN.hatchWidth * u;
+            const spacing = Math.max(fill.hatch.spacing, PEN.hatchSpacing * u * (large ? LARGE_REGION.spacing : 1));
+            const chains = hatch(rings, {
+                angle: fill.hatch.angle,
+                spacing,
+                inset: width / 2,
+                fillRule: shape.fillRule,
+                maxJump: Math.max(spacing * 3, width * 2),
+            });
+            const fade = large ? LARGE_REGION.opacity : 1;
+            for (const chain of chains) strokes.push(strokeFrom(chain, fill, width, "solid", options, fade));
+        } else if (isSurface(fill, share, surface)) {
             // Paper, a board, a photo's sheet or what holds it (a lit, plain,
             // four-sided frame or desk): left out, edge and all. Another big
             // area of colour (water, a field) keeps its edge, but not where
@@ -564,7 +582,7 @@ const planText = (p: TextPrimitive, options: PlanOptions): Label[] => {
     }
     const room = pictureWidth(p);
     const wanted = clamp(room / textWidth(p.text, p.fontSize), FIT.min, 1);
-    const fontSize = p.fontSize * (options.textScale?.(p.fontSize, wanted) ?? wanted);
+    const fontSize = p.fontSize * (options.textScale?.(p.fontSize, wanted, p.text) ?? wanted);
     const width = Math.max(fontSize, textWidth(p.text, fontSize));
     // Board text can't turn, so turned text becomes level text centred where it was.
     const along = p.anchor === "middle" ? 0 : p.anchor === "end" ? -room / 2 : room / 2;
@@ -890,6 +908,24 @@ const overlapShare = (label: Label, before: readonly Label[]): number => {
  */
 export const restates = (line: Label, cleared: Label, written: readonly Label[], placed: readonly Label[]): boolean =>
     placed.some((p) => touches(cleared, p)) && overlapShare(line, written) >= RESTATED.share;
+
+/**
+ * A line the picture wrote before, word for word, that comes back smaller:
+ * the model lost its place, copied a line it had written, and squeezed it in
+ * where other words belong. Only a line of `words` or more counts, as short
+ * labels ("Step 1", "softmax 4") repeat on purpose; and only one at most
+ * `size` times the first, as a picture that names two things alike writes
+ * them alike.
+ */
+const COPIED = { words: 4, size: 0.9 } as const;
+
+/** Whether `line` copies, smaller, a line of `written`, where the picture wrote the labels already placed (see COPIED). */
+export const copies = (line: Label, written: readonly Label[]): boolean => {
+    const words = line.text.trim().toLowerCase().split(/\s+/);
+    if (words.length < COPIED.words) return false;
+    const same = words.join(" ");
+    return written.some((w) => line.fontSize <= COPIED.size * w.fontSize && w.text.trim().toLowerCase().split(/\s+/).join(" ") === same);
+};
 
 /** The strokes and labels for one primitive; `index` keeps each shape's wobble stable. */
 export const planPrimitive = (primitive: Primitive, index: number, options: PlanOptions): Plan =>
