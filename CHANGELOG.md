@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0
+## 1.0.0
 
 - First version. Select a photo of a whiteboard, a page of notes, a CAD
   drawing or a floor plan, and watch it get redrawn beside it with freehand
