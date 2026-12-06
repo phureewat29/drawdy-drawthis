@@ -363,7 +363,12 @@ signs of it:
   counting from the last thing drawn or the end of `<defs>`. Photos of
   notes and plans stay under about 2,500, but a picture's `<defs>` can run
   to 13,000 with a set of glyphs or dozens of gradients, so this only backs
-  up the copies.
+  up the copies. Sooner than that, 4 `<use>`s among the last 120 elements
+  drawn that copy an `id` the SVG doesn't have also count: each draws
+  nothing, as the model writes from shapes it only imagines, such as a font
+  of letters it never made. A `<use>` inside `<defs>` or a pattern doesn't
+  count, as it may copy a shape written after it. Real pictures have at most
+  1.
 
 A dense whiteboard once kept the model in `<defs>` for 2 minutes 40
 seconds, writing the same note over and over under a new `id`, with
@@ -372,13 +377,18 @@ once drew the same few small boxes over and over until someone stopped it;
 the same-spot check now stops it 37 seconds sooner, at the sixth pass over
 one of them. Other live runs wrote a heading as a row of "$" shapes, and
 whole lines as one zigzag over and over; the squiggle check stops them 18
-and 45 seconds before someone did.
+and 45 seconds before someone did. Another made up a font of tiny letters
+and set a heading with `<use>`s, half of them of letters it never made,
+drawing 5 strokes in 3 minutes; the check for copies of nothing stops it 52
+seconds in.
 
 The driver then cuts the SVG back to just before the trouble and has the
 model carry on from there with that SVG as the start of its answer, 0.3
 hotter each time. After copies or the same spot drawn again, one copy
 stays. A row of squiggles goes whole, with any small strokes just before it
-on the same line, so the model can write the words as text. A cut inside
+on the same line, so the model can write the words as text. After copies
+of shapes never made, the cut goes before the run of `<use>`s the first of
+them is in, which those that copy real shapes go with. A cut inside
 `<defs>` closes it, so the model has to draw next; when nothing gets drawn
 there, the cut goes before the first child that copies an earlier one, or
 else after the last whole child. When nothing gets drawn elsewhere, the cut

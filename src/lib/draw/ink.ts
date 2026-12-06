@@ -7,9 +7,10 @@ import type { Polyline } from "../svg/path.ts";
 import type { Rect } from "./geometry.ts";
 
 /** The grid ink goes on: square cells `size` wide, counted from the canvas corner at `x`, `y`. */
-export type InkGrid = { size: number; x: number; y: number };
+export type TraceGrid = { size: number; x: number; y: number };
 
-export type Ink = {
+/** The ink one shape lays down, to compare with another's. */
+export type Trace = {
     box: Rect;
     lines: Polyline[];
     /** How long its lines are, all told. */
@@ -24,8 +25,8 @@ const COLUMNS = 2 * REACH;
 /** A cell and the eight around it, as steps in cell numbers, nearest first. */
 const AROUND = [0, -1, 1, -COLUMNS, COLUMNS, -COLUMNS - 1, -COLUMNS + 1, COLUMNS - 1, COLUMNS + 1];
 
-/** The ink of a shape drawn as `lines`, or null when it draws nothing or its larger side is outside `sizes`. */
-export const inkOf = (lines: Polyline[], sizes: { smallest: number; largest: number }): Ink | null => {
+/** The trace of a shape drawn as `lines`, or null when it draws nothing or its larger side is outside `sizes`. */
+export const traceOf = (lines: Polyline[], sizes: { smallest: number; largest: number }): Trace | null => {
     let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
     let length = 0;
     for (const { points, closed } of lines)
@@ -43,15 +44,15 @@ export const inkOf = (lines: Polyline[], sizes: { smallest: number; largest: num
     return { box: { x: left, y: top, width: right - left, height: bottom - top }, lines, length, cells: null };
 };
 
-const cellsOf = (ink: Ink, grid: InkGrid): Set<number> => {
-    if (ink.cells) return ink.cells;
+const cellsOf = (trace: Trace, grid: TraceGrid): Set<number> => {
+    if (trace.cells) return trace.cells;
     const cells = new Set<number>();
     const mark = (x: number, y: number) => {
         const column = Math.floor((x - grid.x) / grid.size) + REACH;
         const row = Math.floor((y - grid.y) / grid.size) + REACH;
         if (column > 0 && row > 0 && column < COLUMNS - 1 && row < COLUMNS - 1) cells.add(row * COLUMNS + column);
     };
-    for (const { points, closed } of ink.lines) {
+    for (const { points, closed } of trace.lines) {
         if (points.length === 0) continue;
         mark(points[0][0], points[0][1]);
         const ends = closed && points.length > 1 ? points.length + 1 : points.length;
@@ -62,7 +63,7 @@ const cellsOf = (ink: Ink, grid: InkGrid): Set<number> => {
             for (let k = 1; k <= steps; k++) mark(a[0] + ((b[0] - a[0]) * k) / steps, a[1] + ((b[1] - a[1]) * k) / steps);
         }
     }
-    ink.cells = cells;
+    trace.cells = cells;
     return cells;
 };
 
@@ -88,7 +89,7 @@ const meet = (a: Rect, b: Rect, gap: number) =>
  * the other. A part of a shape is not the shape drawn again, nor is a shape
  * drawn around it; the same box drawn twice a little apart is.
  */
-export const sameInk = (a: Ink, b: Ink, share: number, grid: InkGrid): boolean => {
+export const sameTrace = (a: Trace, b: Trace, share: number, grid: TraceGrid): boolean => {
     // Lines that lie on each other are about as long: twice as long, give or take a cell each way, is never the same.
     const slack = 4 * grid.size;
     if (!meet(a.box, b.box, grid.size) || a.length > 2 * b.length + slack || b.length > 2 * a.length + slack) return false;

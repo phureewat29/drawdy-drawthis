@@ -295,4 +295,65 @@ describe("loop guard", () => {
     ])("leaves alone %s", (_, body) => {
         expect(watch(OPEN + `<g fill="none" stroke="#000">\n${body}\n</g>\n</svg>`).rut).toBeNull();
     });
+
+    /** How a model once set a heading in a font of its own: a few letters in `<defs>`, then `<use>`s of letters it never made. */
+    const FONT =
+        OPEN +
+        `  <defs fill="none" stroke="#202324">\n` +
+        `    <g id="number-1"><path d="M1 226H6V232H1ZM1 226 6 232M6 226 1 232"/></g>\n` +
+        `    <g id="number-2"><path d="M1 225 4 225 5 226 4 230 1 230 0 228 1 226M1 228 4 228"/></g>\n` +
+        `    <g id="comma"><path d="M1 231 1 232 1 234"/></g>\n` +
+        // A letter used here before it is made, or never made, draws nothing yet and counts for nothing.
+        `    <g id="title-2"><use href="#number-8"/><use href="#number-1" x="11"/><use href="#number-2" x="22"/><use href="#comma" x="30" y="9"/></g>\n` +
+        `  </defs>\n` +
+        `  <path d="M0 225H1024V800H0Z" fill="#f6f6f6"/>\n  `;
+    const HEADING: [string, string][] = [
+        ["title-2", ""],
+        ["number-2", ` x="38"`],
+        ["letter-8", ` x="86" y="19" transform="scale(.57 1)"`],
+        ["comma", ` x="100" y="19" transform="translate(0 76) scale(.8 .65)"`],
+        ["letter-2", ` x="150" transform="translate(0 44) scale(1 .8)"`],
+        ["word-2", ` x="172" y="17" transform="translate(0 76) scale(1 .65)"`],
+        ["letter-6", ` x="244" transform="translate(0 97) scale(.9 .5)"`],
+        ["number-1", ` x="271" y="17" transform="translate(0 94) scale(.9 .5)"`],
+    ];
+    const set = (letters: [string, string][]) => letters.map(([id, place]) => `      <use href="#${id}"${place}/>\n`).join("");
+
+    it("catches a heading set in letters never made, and cuts before all of it", () => {
+        const svg = FONT + `<g id="page-heading" fill="none" stroke="#202324">\n    <g transform="translate(288 18) rotate(1.6)">\n` + set(HEADING) + `    </g>\n  </g>\n</svg>`;
+        const { rut, fed } = watch(svg);
+        expect(rut?.kind).toBe("stall");
+        // Caught at the fourth letter never made.
+        expect(fed).toBeLessThan(svg.indexOf(`href="#number-1" x="271"`));
+        // The heading goes whole, letters that were made with it; the page under it stays.
+        expect(rut!.at).toBe(FONT.length);
+        expect(resume(svg, rut!).endsWith(`fill="#f6f6f6"/>\n  `)).toBe(true);
+    });
+
+    const icons =
+        `<defs>\n<g id="star">${star(0, 0)}</g><path id="tick" d="M0 0v6"/><rect id="checkbox" width="12" height="12"/><path id="head" d="M0 0l6 5-6 5"/>\n` +
+        `<g id="undo"><path d="M4 10a6 6 0 1 1 6 6M4 6v4h4"/></g><g id="redo"><path d="M16 10a6 6 0 1 0-6 6M16 6v4h-4"/></g>` +
+        `<g id="search"><circle cx="7" cy="7" r="5"/><path d="M11 11l5 5"/></g><g id="bin"><path d="M3 4h12M5 4v12h8V4"/></g><circle id="swatch" r="5"/>\n` +
+        `<g id="server"><rect width="80" height="140"/><path d="M10 20h60M10 40h60"/></g><g id="person"><circle cx="20" cy="12" r="10"/><path d="M0 70V40q20-20 40 0v30"/></g>` +
+        `<rect id="crate" width="100" height="60"/>\n</defs>\n`;
+    const uses = (id: string, n: number, place: (i: number) => string) => Array.from({ length: n }, (_, i) => `<use href="#${id}" ${place(i)}/>`).join("");
+
+    it.each([
+        ["a row of one icon: rating stars, ticks along an axis, a column of checkboxes and arrowheads",
+            uses("star", 5, (i) => `x="${700 + i * 13}" y="777"`) + uses("tick", 24, (i) => `x="${100 + i * 30}" y="500"`) +
+            uses("checkbox", 8, (i) => `x="100" y="${100 + i * 30}"`) + uses("head", 12, (i) => `x="${100 + i * 8}" y="400"`)],
+        ["a toolbar and a legend",
+            ["undo", "redo", "search", "bin"].map((id, i) => `<use href="#${id}" x="${600 + i * 40}" y="40"/>`).join("") +
+            ["#e33", "#3a3", "#33e", "#999"].map((c, i) => `<use href="#swatch" x="${100 + i * 120}" y="950" fill="${c}"/><text x="${112 + i * 120}" y="954">Series ${i + 1}</text>`).join("")],
+        ["copies of big shapes: servers, people and crates",
+            uses("server", 6, (i) => `x="${100 + i * 110}" y="200"`) + uses("person", 8, (i) => `x="${100 + i * 50}" y="600"`) + uses("crate", 5, (i) => `x="${100 + i * 110}" y="800"`)],
+        ["a pattern's tiles, written before the tile they copy",
+            `<defs><pattern id="wall" width="48" height="24" patternUnits="userSpaceOnUse">${uses("brick", 6, (i) => `x="${(i % 2) * 24}" y="${Math.floor(i / 2) * 12}"`)}</pattern>` +
+            `<rect id="brick" width="24" height="12"/></defs><rect width="400" height="200" fill="url(#wall)"/>`],
+        ["a shape copied a few times before it is made", uses("logo", 3, (i) => `x="${100 + i * 300}" y="40"`) + `<defs><g id="logo"><circle r="20"/></g></defs><use href="#logo" x="900" y="40"/>`],
+        ["shapes never made, here and there",
+            uses("cloud", 3, (i) => `x="${100 + i * 300}" y="40"`) + uses("checkbox", 130, (i) => `x="${100 + (i % 20) * 30}" y="${100 + Math.floor(i / 20) * 30}"`) + uses("bird", 3, (i) => `x="${100 + i * 300}" y="900"`)],
+    ])("leaves alone %s", (_, body) => {
+        expect(watch(OPEN + `<g fill="none" stroke="#000">\n${icons}${body}\n</g>\n</svg>`).rut).toBeNull();
+    });
 });

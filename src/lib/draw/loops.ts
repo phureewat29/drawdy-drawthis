@@ -2,8 +2,9 @@
  * Watches the model's SVG for the ruts it falls into: writing the same
  * elements over and over, drawing the same spot over and over, scribbling a
  * line of text as one squiggle over and over, one tag without end, or
- * writing on and on with nothing drawn. Each rut says where to cut the SVG
- * so the model can carry on from before it.
+ * writing on and on with nothing drawn, such as copies of shapes it never
+ * made. Each rut says where to cut the SVG so the model can carry on from
+ * before it.
  */
 
 import { DRAWABLE, NOT_RENDERED } from "../svg/document.ts";
@@ -13,12 +14,16 @@ import { canvasOf, fitViewBox, IDENTITY, multiply, parseTransform, parseViewBox,
 import { createXmlTokenizer, type XmlEvent } from "../svg/xml.ts";
 import { boundsOf, type Rect } from "./geometry.ts";
 import { glyphsOf, sameGlyph, type Glyph } from "./glyphs.ts";
-import { inkOf, sameInk, type Ink, type InkGrid } from "./ink.ts";
+import { sameTrace, traceOf, type Trace, type TraceGrid } from "./ink.ts";
 
 export type Rut = {
-    /** The same elements over and over, the same spot drawn over and over, a row of one squiggle, one tag without end, or writing with nothing drawn. */
+    /**
+     * The same elements over and over, the same spot drawn over and over, a
+     * row of one squiggle, one tag without end, or writing with nothing
+     * drawn, such as `<use>` copies of shapes never made.
+     */
     kind: "repeat" | "redraw" | "glyphs" | "runaway" | "stall";
-    /** For a repeat, a redraw or glyphs, the opening tag of the element that showed it. */
+    /** For all but a runaway or a long stall, the opening tag of the element that showed it. */
     tag: string | null;
     /** Where to cut the SVG: everything from here on goes. */
     at: number;
@@ -99,6 +104,13 @@ const LETTER_LARGEST = 48;
 const ROW_PITCH = 2.5;
 /** How far, in units, each point of a copy may stray from the first, as the model's copies wander a unit or so. */
 const LETTER_SLACK = 1.5;
+/**
+ * How many `<use>` copies of shapes never made, among the elements drawn
+ * lately, make a stall. Each draws nothing: the model is writing from a set
+ * of shapes it only imagines, such as a font of letters. Real pictures have
+ * up to 1.
+ */
+const LOST_LIMIT = 4;
 
 /** Attributes that only name an element: copies that differ only in these are still copies. */
 const NAMES = new Set(["id", "xml:id", "class", "name", "data-name", "inkscape:label"]);
@@ -188,6 +200,12 @@ const ownMatrix = (name: string, attrs: Record<string, string>): Matrix => {
     return multiply(own, box && width > 0 && height > 0 ? fitViewBox(box, { x, y, width, height }) : translate(x, y));
 };
 
+/** The `id` a `<use>` copies in this SVG, or null when it names none or copies from another file. */
+const hrefOf = (attrs: Record<string, string>) => {
+    const href = attrs.href ?? attrs["xlink:href"];
+    return href?.startsWith("#") ? href.slice(1) : null;
+};
+
 /** The SVG to carry on from after `rut`: cut back, then out of any `<defs>` it was stuck in. */
 export const resume = (svg: string, rut: Rut): string => (rut.close ? svg.slice(0, rut.at).trimEnd() + rut.close : svg.slice(0, rut.at));
 
@@ -203,7 +221,7 @@ export const createLoopGuard = (): LoopGuard => {
     const stack: Frame[] = [];
     let root: Frame | null = null;
     let hair = 1;
-    let grid: InkGrid = { size: INK_CELL, x: 0, y: 0 };
+    let grid: TraceGrid = { size: INK_CELL, x: 0, y: 0 };
     let spotSizes = { smallest: SPOT_SMALLEST, largest: USUAL_CANVAS * SPOT_LARGEST };
     let fed = 0;
     let rut: Rut | null = null;
@@ -214,8 +232,8 @@ export const createLoopGuard = (): LoopGuard => {
     let runFrom: Frame | null = null;
     /** Where the stall clock starts: the end of the last element drawn, or of `<defs>`. */
     let stallFrom = 0;
-    /** The elements drawn just before, oldest first, with their ink when it is a shape's that can be compared. */
-    const drawn: { frame: Frame; ink: Ink | null }[] = [];
+    /** The elements drawn just before, oldest first, with the trace of their ink when it is a shape's that can be compared. */
+    const drawn: { frame: Frame; trace: Trace | null }[] = [];
     /** Strokes that could be letters lately, oldest first, each with the element it is in. */
     const letters: { frame: Frame; glyph: Glyph }[] = [];
     /**
@@ -226,6 +244,10 @@ export const createLoopGuard = (): LoopGuard => {
     const shapes: { frame: Frame; box: Rect | null; small: boolean }[] = [];
     /** Where the last stroke drawn ended. */
     const pen: { at: Point | null } = { at: null };
+    /** Every `id` in the SVG so far, known from its element's opening tag, as in the drawing. */
+    const named = new Set<string>();
+    /** `<use>` copies of shapes never made among the elements drawn lately, oldest first. */
+    const lost: Frame[] = [];
     let letterSizes = { smallest: LETTER_SMALLEST, largest: LETTER_LARGEST };
 
     const remember = (f: Frame) => {
@@ -264,13 +286,16 @@ export const createLoopGuard = (): LoopGuard => {
      * it and enough of them trace the same lines. The cut keeps the first of
      * them and goes before the second.
      */
-    const redrawn = (f: Frame, ink: Ink | null): Rut | null => {
+    const redrawn = (f: Frame, trace: Trace | null): Rut | null => {
         const same: Frame[] = [];
-        if (ink) for (const d of drawn) if (d.ink && sameInk(ink, d.ink, SPOT_SHARE, grid)) same.push(d.frame);
-        drawn.push({ frame: f, ink });
+        if (trace) for (const d of drawn) if (d.trace && sameTrace(trace, d.trace, SPOT_SHARE, grid)) same.push(d.frame);
+        drawn.push({ frame: f, trace });
         if (drawn.length >= SPOT_WINDOW) drawn.shift();
         return same.length + 1 >= SPOT_LIMIT ? repeat(lift(same[1], same[0].end), f, "redraw") : null;
     };
+
+    /** Where to cut to go back to just before the element drawn `at` in `shapes`, leaving no empty shell. */
+    const before = (at: number) => lift(shapes[at].frame, at > 0 ? shapes[at - 1].frame.end : shapes[at].frame.at);
 
     /**
      * Where a row of squiggles that starts at `first` begins: back over the
@@ -288,8 +313,7 @@ export const createLoopGuard = (): LoopGuard => {
             if (!box || !small || box.y < top || box.y + box.height > bottom || box.x > glyph.box.x) break;
             at--;
         }
-        const before = shapes[at - 1];
-        return lift(shapes[at].frame, before ? before.frame.end : shapes[at].frame.at);
+        return before(at);
     };
 
     /**
@@ -317,17 +341,35 @@ export const createLoopGuard = (): LoopGuard => {
         return null;
     };
 
-    /** Looks at a drawn element's shape for redraws and rows of squiggles. */
+    /**
+     * Counts a `<use>` of a shape never made; a stall once there are enough
+     * of them among the elements drawn lately. The cut goes before the run of
+     * `<use>`s the first of them is in, as they set out one heading or
+     * picture together.
+     */
+    const missed = (f: Frame): Rut | null => {
+        lost.push(f);
+        while (lost[0].at < shapes[0].frame.at) lost.shift();
+        if (lost.length < LOST_LIMIT) return null;
+        let at = shapes.findIndex((s) => s.frame === lost[0]);
+        while (at > 0 && shapes[at - 1].frame.name === "use" && shapes[at - 1].frame.parent === lost[0].parent) at--;
+        return repeat(before(at), f, "stall");
+    };
+
+    /** Looks at a drawn element's shape for redraws and rows of squiggles, and a `<use>` for a copy of nothing. */
     const looked = (f: Frame): Rut | null => {
         const lines = SHAPE_ELEMENTS.has(f.name) ? flatten(transformSubpaths(outlineOf(f.name, f.attrs), f.matrix), hair) : [];
-        const ink = lines.length > 0 ? inkOf(lines, spotSizes) : null;
+        const trace = lines.length > 0 ? traceOf(lines, spotSizes) : null;
         const small = lines.every((l) => {
             const b = boundsOf(l.points);
             return !b || Math.max(b.width, b.height) <= letterSizes.largest;
         });
-        shapes.push({ frame: f, box: ink?.box ?? boundsOf(lines.flatMap((l) => l.points)), small });
+        shapes.push({ frame: f, box: trace?.box ?? boundsOf(lines.flatMap((l) => l.points)), small });
         if (shapes.length > SHAPES_KEPT) shapes.shift();
-        return redrawn(f, ink) ?? scribbled(f, glyphsOf(lines, hair, letterSizes, pen));
+        const found = redrawn(f, trace) ?? scribbled(f, glyphsOf(lines, hair, letterSizes, pen));
+        // A `<use>` draws only what its `id` names, and so nothing when that is no element in the SVG.
+        const id = f.name === "use" ? hrefOf(f.attrs) : null;
+        return found ?? (id !== null && !named.has(id) ? missed(f) : null);
     };
 
     const close = (f: Frame, end: number): Rut | null => {
@@ -406,6 +448,7 @@ export const createLoopGuard = (): LoopGuard => {
             // Nothing counts before the root <svg>, as in the drawing.
             if (!root && event.name !== "svg") continue;
             const frame = open(event);
+            if (event.attrs.id !== undefined) named.add(event.attrs.id);
             if (!root) {
                 root = frame;
                 // The same canvas the drawing reads, so an SVG that names no size is judged at the drawing's scale.

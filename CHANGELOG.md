@@ -19,8 +19,8 @@
   keeps its width from end to end.
 - When the model goes round in circles, even with a new name on each copy,
   keeps drawing over the same spot, scribbles a line of text as one squiggle
-  over and over, or writes on with nothing to draw, it is set back to just
-  before to carry on, up to two times.
+  over and over, or writes on with nothing to draw, even copies of shapes it
+  never made, it is set back to just before to carry on, up to two times.
 - A simple panel: **Draw This!**, then **Stop** or **Remove**. Right-click a
   picture for **Extension → Draw This!**.
 - Runs in your browser after a one-time download of about 2.5 GB, which
