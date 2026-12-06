@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@jest/globals";
 import { createLoopGuard, NO_RETRIES, resume, retryAfter, type Retries } from "./loops.ts";
 
-/** Streams `svg` through a fresh guard a few characters at a time, as the model writes, until it finds a rut. */
+/** Streams `svg` through a fresh guard a few characters at a time, as the model writes. */
 const watch = (svg: string, size = 7) => {
     const guard = createLoopGuard();
     let fed = 0;
@@ -50,10 +50,10 @@ describe("loop guard", () => {
     it("catches the model stuck in <defs>, and takes it out of there", () => {
         const { rut, fed } = watch(STUCK);
         expect(rut?.kind).toBe("repeat");
-        // Caught at the 8th copy of the note, long before the 2½ minutes it once ran.
+        // Caught at the 8th copy of the note.
         expect(fed).toBeLessThan(STUCK.indexOf(`id="note11"`));
         const next = resume(STUCK, rut!).drawn;
-        // The whole set of notes goes, as the model would only stamp them; the gradients stay, and the model has to draw next.
+        // The whole set of notes goes; the gradients stay, and the model has to draw next.
         expect(next).not.toContain(`id="note`);
         expect(next.endsWith(`    </linearGradient>\n  </defs>`)).toBe(true);
         expect(watch(next + `\n  <rect width="1024" height="1024" fill="url(#paper)"/>`).rut).toBeNull();
@@ -130,7 +130,7 @@ describe("loop guard", () => {
         const { rut, fed } = watch(svg);
         expect(rut).toMatchObject({ kind: "runaway", from: before.length });
         expect(fed - before.length).toBeLessThan(1600);
-        // The path is ended on a whole dash, where its ink last reached somewhere new: the model carries on after it.
+        // Ended on a whole dash, where its ink last reached somewhere new.
         const { drawn, rest } = resume(svg, rut!);
         expect(drawn).toBe(before);
         expect(rest).toMatch(/^<path d="(M\d+ 428 \d+ 428)+M\d+ 428 \d+ 428"\/>$/);
@@ -211,7 +211,7 @@ describe("loop guard", () => {
         expect(watch(svg).rut).toBeNull();
     });
 
-    /** A box drawn again a unit or two off each time, as a live run once did for a minute: dashes on and off, now and then stretched. */
+    /** A box drawn again a unit or two off each time, as a live run did: dashes on and off, now and then stretched. */
     const jittered = (i: number) => {
         const j = [0, 2, 1, 2, 0, 1, 2, 1][i % 8];
         const right = i % 5 === 4 ? 479 : 449;
@@ -241,7 +241,7 @@ describe("loop guard", () => {
 
     /** A chart's axes, a unit or two off, as a fill its group leaves bare or as the line itself. */
     const axes = (j: number, bare: boolean) => `    <path d="M175 ${461 + j} 175 502 282 ${504 - j}"${bare ? ` stroke="none"` : ""}/>\n`;
-    /** Drawn, then written again bare, over and over, as a live run wrote a chart's axes before moving on. */
+    /** As a live run wrote a chart's axes before moving on. */
     const FILLS = [axes(0, false), axes(0, true), axes(1, false), axes(1, true), axes(2, true), axes(0, false), axes(2, true)].join("");
     const BARE_GROUP = `  <g fill="none" stroke="#c90020" stroke-width="1">\n`;
     const MOVES_ON = `  </g>\n  <circle cx="700" cy="440" r="30"/>\n</svg>`;

@@ -1,33 +1,26 @@
 import type { FeedLine } from "../lib/feed.ts";
 import type { DriverToWebview, EngineState, RunInfo, SelectionInfo, Tone, WebviewToDriver } from "../shared/protocol.ts";
 
-export type PanelEvent = { type: "engine"; state: EngineState } | { type: "driver"; message: DriverToWebview };
+type PanelEvent = { type: "engine"; state: EngineState } | { type: "driver"; message: DriverToWebview };
 
-export type PanelDeps = {
+type PanelDeps = {
     post: (message: WebviewToDriver) => void;
     document: Document;
-    /** Bytes to download for each precision of weights. */
     downloadBytes: { fp16: number; fp32: number };
 };
 
-export type Panel = { dispatch: (event: PanelEvent) => void };
+type Panel = { dispatch: (event: PanelEvent) => void };
 
 /**
- * The Draw This! panel: the one-time download, then a Draw button, with one
- * line saying how the drawing is going and a live feed of what it does
- * under it. It renders from its state after every event; the feed's lines
- * are added as they come, since they only ever grow.
- *
- * Self-contained by design: the driver serializes this function into the
- * webview, so it may only use its parameters, browser globals and what it
- * defines itself.
+ * Renders from its state after every event, except the feed, whose lines are appended as they come.
+ * Self-contained: the driver serializes this function into the webview, so it may use only its
+ * parameters, browser globals and what it defines itself.
  */
 export const createPanel = ({ post, document, downloadBytes }: PanelDeps): Panel => {
     const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
     const NOTICE_MS = 8000;
     const FORGET_CONFIRM_MS = 4000;
-    /** Feed lines kept on the page: enough to scroll back over, few enough to stay light. */
     const FEED_LINES = 200;
     /** Scrolled within this many pixels of the end, the feed follows new lines; further up, it stays put for reading. */
     const FEED_FOLLOW_PX = 24;
@@ -48,7 +41,7 @@ export const createPanel = ({ post, document, downloadBytes }: PanelDeps): Panel
         return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
     };
     const count = (n: number, one: string) => `${n.toLocaleString()} ${n === 1 ? one : `${one}s`}`;
-    /** What a drawing has put on the board: its strokes, and its labels apart, as the feed's summary counts them. */
+    /** Strokes and labels apart, as the feed's summary counts them. */
     const made = (run: RunInfo) => {
         const strokes = count(run.elements - run.labels, "stroke");
         return run.labels > 0 ? `${strokes}, ${count(run.labels, "label")}` : strokes;
@@ -64,7 +57,6 @@ export const createPanel = ({ post, document, downloadBytes }: PanelDeps): Panel
     };
     const running = () => s.run !== null && (s.run.phase === "reading" || s.run.phase === "drawing");
     const loading = () => s.engine.phase === "downloading" || s.engine.phase === "loading";
-    /** "Getting ready · 45%" while the model loads. */
     const readiness = (): { text: string; progress: number | null } | null => {
         const e = s.engine;
         if (e.phase === "downloading") return { text: `Downloading · ${gb(e.loaded)} of ${gb(e.total)}`, progress: e.loaded / Math.max(e.total, 1) };
@@ -96,7 +88,7 @@ export const createPanel = ({ post, document, downloadBytes }: PanelDeps): Panel
         $("stop").hidden = !active;
     };
 
-    /** One line: the drawing in progress or just finished, else the model getting ready or failing. */
+    /** The drawing in progress or just finished, else the model getting ready or failing. */
     const renderStatus = () => {
         const run = s.run;
         const ready = readiness();
@@ -191,7 +183,6 @@ export const createPanel = ({ post, document, downloadBytes }: PanelDeps): Panel
         }
     };
 
-    // The clock ticks while a drawing runs.
     setInterval(() => {
         if (running()) renderStatus();
     }, 1000);
@@ -209,14 +200,12 @@ export const createPanel = ({ post, document, downloadBytes }: PanelDeps): Panel
     $("stop").addEventListener("click", () => post({ type: "stop-run" }));
     $("remove").addEventListener("click", () => post({ type: "remove-run" }));
 
-    // The feed of the drawing shown, from its start until the next drawing or Remove.
     const feed = $("feed");
     let feedRun: string | null = null;
     const resetFeed = (runId: string | null) => {
         feedRun = runId;
         feed.replaceChildren();
     };
-    /** m:ss since the drawing started. */
     const stamp = (t: number) => `${Math.floor(t / 60000)}:${String(Math.floor(t / 1000) % 60).padStart(2, "0")}`;
     const span = (className: string, text: string) => {
         const el = document.createElement("span");

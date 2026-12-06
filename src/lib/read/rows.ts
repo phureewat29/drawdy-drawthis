@@ -7,17 +7,10 @@ import type { Point } from "../draw/geometry.ts";
 import type { Quad } from "./lines.ts";
 import { isUpright, levelled } from "./strips.ts";
 
-/**
- * Two boxes are of one row when the sine of the angle between them is at
- * most `slant`, the shorter is at least `size` of the taller, and, in
- * shares of the taller's height: their middles are less than `offset` apart
- * across the row, and along it they are no more than `gap` apart and
- * overlap by no more than `overlap` (more is one line boxed twice, or two
- * lines one on the other).
- */
+/** Overlapping by more than `overlap` taller heights is one line boxed twice, or two lines one on the other. */
 const ROW = { slant: 0.17, size: 0.6, offset: 0.3, gap: 0.6, overlap: 1 } as const;
 
-/** A box's own bearings: `origin` at its writing's top left, unit vectors `along` and `down` the writing, and its sides. */
+/** `origin` at the writing's top left, unit vectors `along` and `down` the writing. */
 type Frame = { origin: Point; along: Point; down: Point; wide: number; tall: number };
 
 const frameOf = (quad: Quad): Frame => {
@@ -27,7 +20,6 @@ const frameOf = (quad: Quad): Frame => {
     return { origin, along, down: [-along[1], along[0]], wide, tall };
 };
 
-/** How far `point` is along and down `frame` from its origin. */
 const placeIn = (frame: Frame, [x, y]: Point): Point => {
     const [dx, dy] = [x - frame.origin[0], y - frame.origin[1]];
     return [dx * frame.along[0] + dy * frame.along[1], dx * frame.down[0] + dy * frame.down[1]];
@@ -39,11 +31,7 @@ const reachOf = (frame: Frame, quad: Quad, axis: 0 | 1): readonly [number, numbe
     return [Math.min(...places), Math.max(...places)];
 };
 
-/**
- * How far apart `a` and `b` are along their row, in shares of the taller's
- * height: negative where they overlap. Null if they are not of one row
- * (see ROW); writing that runs up the page never is.
- */
+/** How far apart `a` and `b` are along their row, in taller heights, negative where they overlap; null when not of one row. */
 export const gapInRow = (a: Quad, b: Quad): number | null => {
     if (isUpright(a) || isUpright(b)) return null;
     const [frame, other] = [frameOf(a), frameOf(b)];

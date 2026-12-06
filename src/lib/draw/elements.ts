@@ -1,23 +1,15 @@
-/**
- * Planned strokes and labels as Drawdy elements: freehand strokes, the
- * board's own boxes, ellipses and arrows, and handwriting text for what the
- * picture says.
- */
+/** Planned strokes and labels as Drawdy elements: freehand strokes, the board's own boxes, ellipses and arrows, and handwriting text. */
 
 import type { DrawdyElementSchema } from "@drawdy/driver-protocol";
 import type { Point, Rect } from "./geometry.ts";
 import type { Label, Stroke } from "./plan.ts";
 
-/** What ties a drawing's elements together on the board. */
 export type Tag = { groupId: string; meta: Record<string, unknown> };
 
 /** Two decimals is far finer than anyone can see, and keeps messages small. */
 const round = (n: number) => Math.round(n * 100) / 100;
 
-/**
- * Drawdy's own shapes and arrows look hand-drawn at this roughness, as its
- * rectangle, circle and arrow tools draw them.
- */
+/** The roughness Drawdy's own rectangle, circle and arrow tools draw at. */
 const ROUGHNESS = 1;
 
 const freedraw = (stroke: Stroke, id: string, tag: Tag): DrawdyElementSchema => {
@@ -33,8 +25,7 @@ const freedraw = (stroke: Stroke, id: string, tag: Tag): DrawdyElementSchema => 
         strokeWidth: round(stroke.width),
         opacity: round(stroke.opacity),
         strokeDash: stroke.dash,
-        // A spline is drawn at exactly `strokeWidth`. Without it Drawdy
-        // guesses pen pressure from how far apart the points are, and the
+        // Without it Drawdy guesses pen pressure from how far apart the points are, and the
         // same pen comes out anywhere from 0.8 to 1.8 times as wide.
         spline: true,
         groupId: tag.groupId,
@@ -81,7 +72,6 @@ const arrow = (stroke: Stroke, points: readonly Point[], id: string, tag: Tag): 
     };
 };
 
-/** A stroke as a Drawdy element: its form as the board's own box, ellipse or arrow, else a freehand stroke. */
 export const strokeElement = (stroke: Stroke, id: string, tag: Tag): DrawdyElementSchema => {
     const { form } = stroke;
     if (!form) return freedraw(stroke, id, tag);
@@ -90,10 +80,7 @@ export const strokeElement = (stroke: Stroke, id: string, tag: Tag): DrawdyEleme
     return arrow(stroke, form.points, id, tag);
 };
 
-/**
- * Room beyond the estimated width, so a font a little wider than guessed
- * still fits on one line; the anchor (left, centre or right) stays put.
- */
+/** Room beyond the estimated width, so a font a little wider than guessed still fits on one line. */
 const SLACK = 1.25;
 
 export const labelElement = (label: Label, id: string, tag: Tag): DrawdyElementSchema => {

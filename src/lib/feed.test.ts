@@ -143,7 +143,6 @@ describe("the feed of a drawing", () => {
         feed.push({ kind: "batch", strokes: 4, labels: 0, total: 4 });
         const lines = feed.take();
         expect(lines.map((l) => l.text)).toEqual([...Array(6).fill("path → 3 strokes, ink"), "+4 strokes → 4 in all", "+4 more: 6 strokes, 1 label, 1 left out"]);
-        // The next batch starts with a fresh allowance.
         feed.push(shape());
         expect(feed.take().map((l) => l.text)).toEqual(["path → 3 strokes, ink"]);
     });

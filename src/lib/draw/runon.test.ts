@@ -19,7 +19,6 @@ const line = (d: string, closed = false): ShapePrimitive => ({
     stroke: { paint: { color: INK, alpha: 1 }, width: 1, dash: "solid" },
 });
 
-/** `count` points `step` apart, the first one step on from `from`. */
 const even = (from: Point, step: Point, count: number) =>
     Array.from({ length: count }, (_, i) => `${from[0] + step[0] * (i + 1)} ${from[1] + step[1] * (i + 1)}`).join(" ");
 

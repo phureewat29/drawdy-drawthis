@@ -108,7 +108,6 @@ export const clipPolyline = (points: readonly Point[], rect: Rect): Point[][] =>
     return runs;
 };
 
-/** How far `p` is from the segment `a`–`b`. */
 export const segmentDistance = (p: Point, a: Point, b: Point): number => {
     const dx = b[0] - a[0];
     const dy = b[1] - a[1];
@@ -128,31 +127,23 @@ export const insidePolygon = (p: Point, ring: readonly Point[]): boolean => {
     return inside;
 };
 
-/** Whether every point of `points` lies within `d` of the polyline `path`. */
 export const liesAlong = (points: readonly Point[], path: readonly Point[], d: number): boolean =>
     points.every((p) => path.some((q, i) => (i === 0 ? path.length === 1 && Math.hypot(p[0] - q[0], p[1] - q[1]) <= d : segmentDistance(p, path[i - 1], q) <= d)));
 
-/** Edges per row of a `RingIndex`: few enough that a point meets only a handful. */
+/** Few enough edges per row that a point meets only a handful. */
 const EDGES_PER_ROW = 4;
-/** How much further than its reach an edge is filed, so rounding never leaves out one that `segmentDistance` finds within it. */
+/** Edges are filed this much past their reach, so rounding never leaves out one that `segmentDistance` finds within it. */
 const ROW_SLACK = 1e-6;
 
-/** Closed rings, with their edges filed by the rows they span (see `indexRings`). */
 export type RingIndex = {
-    /** Whether `p` is inside an odd number of the rings, as `insidePolygon` tells ring by ring: inside the shape, holes left out. */
+    /** Whether `p` is inside an odd number of the rings (even–odd, so holes are left out). */
     inside: (p: Point) => boolean;
-    /** Whether `p` lies within the index's reach of an edge of the rings, each ring's closing edge included. */
     near: (p: Point) => boolean;
 };
 
-/**
- * Closed rings with each edge filed by the rows of the plane it spans, give
- * or take `reach`, so a point is tested only against the edges in its row:
- * the answers testing every edge would give, in a few steps rather than one
- * an edge.
- */
+/** Closed rings with each edge filed by the rows it spans, give or take `reach`, so a point is tested only against the edges in its row. */
 export const indexRings = (rings: readonly (readonly Point[])[], reach = 0): RingIndex => {
-    // Each edge runs from the point before to its point, the closing edge first.
+    // Each edge runs from the point before to its point, the closing edge first, as `insidePolygon` walks them.
     const edges = rings.flatMap((ring) => ring.map((b, i) => [ring[(i + ring.length - 1) % ring.length], b] as const));
     const bounds = boundsOf(rings.flat());
     if (!bounds) return { inside: () => false, near: () => false };
@@ -198,13 +189,10 @@ const SPLINE_SPREAD = 4;
 const SPLINE_TURN = 4;
 
 /**
- * Points for a Drawdy spline stroke, which runs a Catmull-Rom curve through
- * every point. Through sparse points such a curve strays: past a sharp
- * corner by up to a sixth of the segment before it, and back past a short
- * segment that meets a long one. Extra points near such places, starting
- * close and spreading SPLINE_SPREAD times further each step, hold the curve
- * to within about `radius` of the line. Straight runs and gentle curves get
- * none.
+ * Points for a Drawdy spline stroke, which runs a Catmull-Rom curve through every point. Through sparse points
+ * it strays past a sharp corner by up to a sixth of the segment before it, and back past a short segment that
+ * meets a long one. Extra points near such places hold it to within about `radius` of the line; straight
+ * runs and gentle curves get none.
  */
 export const forSpline = (points: readonly Point[], radius: number): Point[] => {
     const n = points.length;
@@ -212,7 +200,7 @@ export const forSpline = (points: readonly Point[], radius: number): Point[] => 
     // Drawdy closes the curve into a loop when the stroke ends where it starts.
     const closed = n > 3 && points[0][0] === points[n - 1][0] && points[0][1] === points[n - 1][1];
     const lengths = points.slice(1).map((p, i) => Math.hypot(p[0] - points[i][0], p[1] - points[i][1]));
-    // The longest piece of line that may touch each point.
+    // How far from each point its extra points start.
     const reach = points.map((_, i) => {
         const end = i === 0 || i === n - 1;
         if (end && !closed) return Infinity;

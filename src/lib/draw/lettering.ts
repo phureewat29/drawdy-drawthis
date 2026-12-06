@@ -1,76 +1,48 @@
 /**
- * Words the model writes twice: once as pen strokes shaped like letters,
- * once as text on the same spot. On the board the strokes read as
- * scribbles under the label, so they are left out. The strokes often come
- * first, and the driver adds strokes to the board every 350 ms, so a shape
- * that looks like writing waits a few elements for a label to land on it,
- * and is drawn once the wait is over or the SVG ends.
+ * The picture model often writes words twice: as letter-shaped strokes, then
+ * as text on the same spot, where the strokes read as scribbles. So a shape
+ * that looks like writing is held a few elements for a label to land on it.
  */
 
 import type { SketchEvent } from "./events.ts";
 import { boundsOf, segmentDistance, type Point, type Rect } from "./geometry.ts";
 import type { Ink, Label, Stroke } from "./plan.ts";
 
-/** Where a line of words is in the picture: its box's left and top, how wide it is, and its letters' size. */
 export type Place = Pick<Label, "x" | "y" | "width" | "fontSize" | "text">;
 
-/** Strokes a shape needs to look like writing: words take several, an arrowhead, a tick, a box or a cross one to three. */
+/** Fewer strokes are an arrowhead, a tick, a box or a cross, not words. */
 const MIN_STROKES = 4;
 /** Share of a shape's strokes that must be letter-sized: the rest may be a tail or a scribble through the words. */
 const LETTER_SHARE = 2 / 3;
-/** Letters are at most this share of the drawing's longer side: 48 units on a 1024 canvas, as for the loop guard's (see `loops.ts`). */
+/** Letters are at most this share of the drawing's longer side: 48 units on a 1024 canvas, as for the loop guard (see `loops.ts`). */
 const LETTER_LARGEST = 48 / 1024;
-/** Straight strokes within this angle of each other run one way. */
 const PARALLEL = (20 * Math.PI) / 180;
-/**
- * Share of a shape's ink that must bend or run another way than most of
- * it: writing turns every way, while hatching, ticks and a dashed line,
- * even with a speck or two across, run one way.
- */
+/** Share of a shape's ink that must bend or run another way than most of it: hatching, ticks and dashes run one way, writing every way. */
 const TURNING = 1 / 4;
-/** A stroke is straight when none of it strays this share of its length from the line between its ends. */
 const STRAIGHT = 0.1;
-/**
- * Where strokes that spell a label lie, in the label's ems: their middles
- * within `across` of its letters' ends and `down` of their top and bottom
- * (the model writes them about where its text goes, not exactly), each at
- * most `letter` across, and `share` of the shape's ink so. A drawing just
- * above or below small words, such as a boiler's pipes over its name, lies
- * further off.
- */
+/** In the label's ems: strokes land about where the text goes, not exactly, while a drawing just above small words (a boiler's pipes over its name) lies further off. */
 const SPELLS = { across: 0.5, down: 0.25, letter: 1.5, share: 0.5 } as const;
 /** Letters or digits a label needs: one mark on a one-letter label may be the ring or box around it. */
 const MIN_LETTERS = 2;
-/**
- * Small shapes that write a read line again. The reader's box is the
- * handwriting's own, and the model draws some words a letter at a time,
- * `strokes` or more to a letter: too few to look like writing alone. One
- * or two such shapes on a line may be marks among its words, a tick and
- * its box; a run of `run`, or a shape there that looks like writing, shows
- * the word being written out, and the rest of it is on its way.
- */
+/** The model draws some read words a letter at a time, `strokes` or more to a letter: one or two such shapes may be a tick and its box, a run of `run` is the word. */
 const READ = { strokes: 2, run: 3 } as const;
 /** Elements a held shape waits for its label: the model writes a line's underline or box, then its text. */
 const WAIT = 3;
-/** Shapes held at once, about two lines of words written as strokes; past this the oldest is drawn, so a long run of marks still shows as it comes. */
+/** Shapes held at once, about two lines of words; past this the oldest is drawn, so a long run of marks still shows as it comes. */
 const MAX_HELD = 8;
 
-/** What to do with a shape's strokes: draw them now, hold them for a label, or drop them as they spell one placed already. */
-export type Verdict = "draw" | "hold" | "drop";
-
-/** A verdict on a shape, with the ink of the shapes held before it that it shows to be writing too, which go. */
-export type Judgement = { verdict: Verdict; gone: readonly Ink[] };
+/** `gone` is the ink of earlier held shapes that this one shows to be writing too. */
+export type Judgement = { verdict: "draw" | "hold" | "drop"; gone: readonly Ink[] };
 
 export type Lettering = {
-    /** Judges a drawn shape's strokes; `inks` are their ink, kept to take back should a label drop them later. */
+    /** `inks` are kept to take back should a label drop the strokes later. */
     shape: (tag: string, strokes: readonly Stroke[], inks: readonly Ink[]) => Judgement;
-    /** A label where the picture writes it, `size` its font size there: the ink of the held strokes it spells, which go. */
+    /** A label where the picture writes it, `size` its font size there: returns the ink of the held strokes it spells. */
     label: (line: Place, size: number) => Ink[];
     /** The same for a line the word reader found, `line` being where its handwriting is (see READ). */
     read: (line: Place, size: number) => Ink[];
     /** One more element went by: the held strokes that waited long enough, to draw now. */
     passed: () => Stroke[];
-    /** Every held stroke, to draw now, as no more SVG is coming. */
     flush: () => Stroke[];
 };
 
@@ -82,7 +54,6 @@ const lengthOf = (points: readonly Point[]) => {
 
 const sizeOf = (box: Rect) => Math.max(box.width, box.height);
 
-/** A stroke's direction, from 0 to π, if it runs straight; null if it bends. */
 const directionOf = (points: readonly Point[]): number | null => {
     const [a, b] = [points[0], points[points.length - 1]];
     const chord = Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -96,7 +67,6 @@ const parallel = (a: number, b: number) => {
     return Math.min(apart, Math.PI - apart) <= PARALLEL;
 };
 
-/** Whether TURNING of the strokes' ink or more bends, or runs another way than the way most of it runs. */
 const turnsEveryWay = (strokes: readonly Stroke[]) => {
     const lines = strokes.map((s) => ({ length: lengthOf(s.points), direction: directionOf(s.points) }));
     const ink = lines.reduce((sum, l) => sum + l.length, 0);
@@ -105,21 +75,13 @@ const turnsEveryWay = (strokes: readonly Stroke[]) => {
     return ink - along >= TURNING * ink;
 };
 
-/**
- * Whether a shape's strokes look like writing: MIN_STROKES or more, most of
- * them no bigger than a letter (`largest` across), and running every way.
- */
 export const looksLikeWriting = (strokes: readonly Stroke[], largest: number): boolean => {
     if (strokes.length < MIN_STROKES) return false;
     const small = strokes.filter((s) => sizeOf(boundsOf(s.points)!) <= largest).length;
     return small >= LETTER_SHARE * strokes.length && turnsEveryWay(strokes);
 };
 
-/**
- * Whether strokes spell `line` again: it has MIN_LETTERS or more, and most
- * of the strokes are its letters' size and lie on its letters (see SPELLS),
- * `size` being its font size where the picture writes it.
- */
+/** Whether strokes spell `line` again, `size` being its font size where the picture writes it. */
 export const spells = (strokes: readonly Stroke[], line: Place, size: number): boolean => {
     if ((line.text.match(/[\p{L}\p{N}]/gu) ?? []).length < MIN_LETTERS) return false;
     const middle = line.y + 0.55 * line.fontSize;
@@ -138,25 +100,17 @@ export const spells = (strokes: readonly Stroke[], line: Place, size: number): b
     return on >= SPELLS.share * ink && letters >= LETTER_SHARE * strokes.length;
 };
 
-/** A line of words on the board; `rewritten` once strokes wrote it again: on a read line, small shapes that follow are more of its letters. */
+/** `rewritten` once strokes wrote the line again: on a read line, small shapes that follow are more of its letters. */
 type Landed = { line: Place; size: number; read: boolean; rewritten: boolean };
 
-/** A shape that waits; `on` is the read line a small shape lies on, if that is why it waits (see READ). */
-type Held = { tag: string; strokes: readonly Stroke[]; inks: readonly Ink[]; waited: number; on?: Landed };
+/** `on` is the read line a small shape waits on (see READ). */
+type Held = { strokes: readonly Stroke[]; inks: readonly Ink[]; waited: number; on?: Landed };
 
-/**
- * Watches the shapes and labels of a drawing on `drawing` for words written
- * twice. A shape that looks like writing (see `looksLikeWriting`) is held
- * until WAIT more elements go by, other such shapes not counted, as they
- * are the same line of writing; a label that lands on it in that time drops
- * it. One that spells a label placed already goes at once. Small shapes on
- * a read line wait the same way, for more of their like (see READ).
- */
 export const createLettering = (drawing: Rect, emit?: (event: SketchEvent) => void): Lettering => {
     const largest = LETTER_LARGEST * Math.max(drawing.width, drawing.height);
     const held: Held[] = [];
     const landed: Landed[] = [];
-    /** Whether the last element was held, so it doesn't count as one going by. */
+    // A held element doesn't count as one going by: held shapes are one line of writing.
     let holding = false;
 
     const letGo = (shapes: readonly Held[]): Stroke[] => {
@@ -177,7 +131,7 @@ export const createLettering = (drawing: Rect, emit?: (event: SketchEvent) => vo
             return { verdict: "drop", gone: run.flatMap((h) => h.inks) };
         }
         if (!writing && !on) return { verdict: "draw", gone: [] };
-        held.push({ tag, strokes, inks, waited: 0, on });
+        held.push({ strokes, inks, waited: 0, on });
         holding = true;
         emit?.({ kind: "held", tag, strokes: strokes.length });
         return { verdict: "hold", gone: [] };

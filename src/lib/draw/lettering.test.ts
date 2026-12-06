@@ -6,7 +6,6 @@ import { inkOf, type Label, type Stroke } from "./plan.ts";
 import { createSketcher } from "./sketcher.ts";
 
 const DRAWING = { x: 0, y: 0, width: 600, height: 600 };
-/** Letter-sized on DRAWING: 48 units on a 1024 canvas. */
 const LETTER = (48 / 1024) * 600;
 
 const stroke = (...points: Point[]): Stroke => ({ points, color: "#000", width: 1.4, opacity: 1, dash: "solid" });
@@ -71,7 +70,6 @@ describe("strokes that spell a label", () => {
     });
 });
 
-/** A watcher on DRAWING, with the events it tells. */
 const setup = () => {
     const events: SketchEvent[] = [];
     return { events, lettering: createLettering(DRAWING, (e) => events.push(e)) };
@@ -146,7 +144,6 @@ describe("a word the reader found, written out a letter at a time", () => {
         // The two held before it go too: their ink is handed back.
         expect(third.gone).toHaveLength(4);
         expect(third.gone.slice(0, 2)).toEqual(inks);
-        // The rest of the word goes as it comes.
         expect(judge(lettering, V)).toEqual({ verdict: "drop", gone: [] });
         expect(lettering.flush()).toEqual([]);
         expect(events.filter((e) => e.kind === "spelled")).toEqual([
@@ -212,7 +209,7 @@ describe("the sketcher with words written twice", () => {
     const UNDERLINE = `<path d="M96 208H200"/>`;
     const TEXT = `<text x="100" y="200" font-size="20">DPPV ok</text>`;
 
-    /** Feeds `svg` a few characters at a time, as the model writes it, collecting what each feed draws. */
+    // A few characters at a time, as the model writes it.
     const stream = (svg: string, flush = false) => {
         const sketcher = createSketcher({ frame: DRAWING, theme: "light" });
         const feeds = [];

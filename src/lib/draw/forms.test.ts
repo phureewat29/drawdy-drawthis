@@ -6,7 +6,6 @@ import type { Point } from "./geometry.ts";
 /** A closed ring, its first point repeated at the end as the planner's runs have it. */
 const ring = (points: Point[]): Point[] => [...points, points[0]];
 
-/** Points around an ellipse, `n` of them. */
 const ellipse = (cx: number, cy: number, rx: number, ry: number, n = 48): Point[] =>
     Array.from({ length: n }, (_, i): Point => [cx + rx * Math.cos((2 * Math.PI * i) / n), cy + ry * Math.sin((2 * Math.PI * i) / n)]);
 

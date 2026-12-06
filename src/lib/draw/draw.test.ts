@@ -13,7 +13,6 @@ const square = (x: number, y: number, size: number): Point[] => [
 ];
 
 const FRAME = { x: 0, y: 0, width: 600, height: 600 };
-/** Planning on white paper. */
 const ON_PAPER = (theme: "light" | "dark" = "light"): PlanOptions => ({ theme, frame: FRAME, surface: "#ffffff" });
 
 describe("geometry", () => {
@@ -83,7 +82,6 @@ describe("geometry", () => {
             }
         }
         expect(wrong).toEqual([]);
-        // The grid finds plenty of both.
         expect(Math.min(counts.inside, counts.near)).toBeGreaterThan(500);
     });
 });
@@ -150,7 +148,6 @@ const splinePoints = (w: Point[], steps = 24): Point[] => {
     return out;
 };
 
-/** How far `p` is from the polyline. */
 const offLine = (p: Point, line: Point[]) =>
     Math.min(
         ...line.slice(1).map((b, i) => {
@@ -337,7 +334,6 @@ describe("plan", () => {
         });
         const onWood: PlanOptions = { theme: "dark", frame: FRAME, surface: "#80552e" };
         expect(planPrimitive(line(0.18), 0, onWood).strokes).toEqual([]);
-        // A line that stands out from the wood is drawn.
         expect(planPrimitive(line(1, "#f2f2f2"), 0, onWood).strokes).toHaveLength(1);
     });
 
@@ -398,9 +394,7 @@ describe("plan", () => {
         const [squeezed] = planPrimitive(text(0, { text: "4. Ask Lee about the venue", textLength: 280, fontSize: 25 }), 0, { ...ON_PAPER(), frame: { x: 0, y: 0, width: 1200, height: 600 } }).labels;
         expect(squeezed.fontSize).toBeLessThan(25);
         expect(squeezed.width).toBeCloseTo(280, 5);
-        // Its left edge stays where the picture starts it.
         expect(squeezed.x).toBeCloseTo(300, 5);
-        // Room to spare: written at its own size.
         const [roomy] = planPrimitive(text(0, { text: "Hi", textLength: 80 }), 0, ON_PAPER()).labels;
         expect(roomy.fontSize).toBe(10);
     });

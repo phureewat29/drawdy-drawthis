@@ -1,10 +1,4 @@
-/**
- * Runtime guards that double as types, zod style: build a guard, check
- * `unknown` input with it, and derive the static type with `Infer`.
- *
- * Drawdy's marketplace build only lets an extension import
- * `@drawdy/driver-protocol`, so this small subset lives here.
- */
+// Zod-style guards that double as types. Drawdy's marketplace build allows no npm imports, so this subset lives here.
 
 export type Guard<T> = (value: unknown) => value is T;
 export type Infer<G> = G extends Guard<infer T> ? T : never;
@@ -71,6 +65,5 @@ export const union =
     (v): v is Infer<G[number]> =>
         guards.some((guard) => guard(v));
 
-/** `value` typed as `T` when it passes, otherwise `null`. */
 export const parse = <T>(guard: Guard<T>, value: unknown): T | null =>
     guard(value) ? value : null;

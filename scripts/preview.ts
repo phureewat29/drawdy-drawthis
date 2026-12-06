@@ -1,9 +1,6 @@
 /**
- * Serves the marketplace build from `npm run check` on the same endpoints as
- * the dev server, so Drawdy loads exactly what would be published.
- *
- * Usage: node scripts/preview.ts [port]   (default 5174)
- * Then in Drawdy: ⌘K → "Add extension dev server" → localhost:<port>
+ * Serves the `npm run check` build on the dev server's endpoints, so Drawdy loads exactly what
+ * would be published. Usage: node scripts/preview.ts [port]
  */
 
 import { readFileSync, statSync } from "node:fs";

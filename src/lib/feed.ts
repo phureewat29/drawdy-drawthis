@@ -1,13 +1,5 @@
-/**
- * The live feed: each thing that happens in a drawing, from the model
- * loading to the last batch on the board, as one short line for the
- * panel, the way a terminal prints a log. Every line comes from an event
- * where it happened; nothing here makes one up or runs on a timer.
- *
- * Lines never name the picture model, nor show file paths or URLs: they
- * are built only from the numbers and words in the events below, never
- * from engine messages.
- */
+// Every line comes from an event where it happened; nothing here makes one up or runs on a timer. Lines are built
+// from the events' numbers and words, never engine messages, so they never name the picture model nor show paths or URLs.
 
 import { ADAPTIVE_INK } from "./draw/color.ts";
 import type { Size, SketchEvent } from "./draw/events.ts";
@@ -15,48 +7,43 @@ import type { Rut } from "./draw/loops.ts";
 import type { PlanHow } from "./draw/plan.ts";
 import type { EngineState, RunPhase } from "../shared/protocol.ts";
 
-/** Which part of the drawing a line comes from; the panel gives each its own colour. */
-export type FeedKind = "model" | "svg" | "text" | "photo" | "skip" | "loop" | "board" | "error";
+// The panel colours each kind.
+type FeedKind = "model" | "svg" | "text" | "photo" | "skip" | "loop" | "board" | "error";
 
-/** One line: `t` is milliseconds since the drawing started. */
+/** `t` is milliseconds since the drawing started. */
 export type FeedLine = { t: number; kind: FeedKind; text: string };
 
-/** What the driver sees happen: the engine loading and writing, the photo, retries and the board. */
-export type RunEvent =
-    /** The photo decoded for pen colours, at this size; null if it could not be read. */
+type RunEvent =
     | { kind: "photo-read"; photo: Size | null }
-    /** The word reader set out to read the photo's words. */
     | { kind: "reading-words" }
-    /** It read this many lines of writing; null if it failed. */
     | { kind: "words-read"; lines: number | null }
     | { kind: "engine"; state: EngineState }
-    /** The picture as the model reads it: its size, and the size it is scaled to. */
     | { kind: "picture"; picture: Size; scaled: Size }
-    /** The model started writing, at `heat` at first when it carries on after a cut. */
+    /** `heat`: the hotter temperature a retry starts at; null on a fresh start. */
     | { kind: "generating"; temperature: number; heat: number | null; promptTokens: number | null }
     | { kind: "first-text"; ms: number }
-    /** Characters written so far, and tokens a second since the last report. */
+    /** `chars` so far; `rate` in tokens a second since the last report. */
     | { kind: "progress"; chars: number; rate: number }
-    /** A new attempt's sketcher read the SVG kept from before the cut, `elements` elements already on the board. */
+    /** A retry's sketcher read the SVG kept from before the cut. */
     | { kind: "caught-up"; chars: number; elements: number }
     | { kind: "stopping" }
-    /** The model finished or was stopped: its tokens, and how long it wrote, from its first text. */
+    /** `ms` counts from the first text. */
     | { kind: "generated"; tokens: number; ms: number; stopped: boolean }
-    /** The model is set back to `at` to carry on: its `tries`th retry running at this place, of `of`. */
+    /** `at`: where in the SVG text the retry carries on from. */
     | { kind: "retry"; tries: number; of: number; at: number }
     | { kind: "batch"; strokes: number; labels: number; total: number }
     | { kind: "summary"; phase: RunPhase; strokes: number; labels: number };
 
 export type FeedEvent = SketchEvent | RunEvent;
 
-/** Words quoted from a label are cut to this many characters, so the line still fits the panel. */
+// So a line quoting a label still fits the panel's row.
 const QUOTE_CHARS = 15;
 
 const grouped = (n: number) => Math.round(n).toLocaleString("en-US");
 /** One decimal, without a trailing ".0". */
 const short = (n: number) => String(Math.round(n * 10) / 10);
 const size = ({ width, height }: Size) => `${Math.round(width)}×${Math.round(height)}`;
-const plural = (n: number, one: string, many = `${one}s`) => `${grouped(n)} ${n === 1 ? one : many}`;
+const plural = (n: number, one: string) => `${grouped(n)} ${n === 1 ? one : `${one}s`}`;
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 const percent = (share: number) => `${Math.round(share * 100)}%`;
 const quote = (text: string) => {
@@ -69,7 +56,6 @@ const clock = (ms: number) => {
     return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 };
 
-/** What the planner made of a shape that is drawn. */
 const DRAWN_AS: Record<PlanHow, string> = {
     solid: " solid",
     hatch: " hatched",
@@ -83,7 +69,6 @@ const DRAWN_AS: Record<PlanHow, string> = {
     outside: " outside",
 };
 
-/** Why the planner left a shape or a line of text out; a `skip` line says it is left out. */
 const LEFT_OUT: Record<PlanHow, string> = {
     solid: "nothing to draw",
     hatch: "nothing to draw",
@@ -105,7 +90,6 @@ const RUT: Record<Rut["kind"], string> = {
     stall: "nothing drawn",
 };
 
-/** Why a line of text was left out, by how it restates words already placed. */
 const RESTATED_WHY: Record<Extract<SketchEvent, { kind: "restated" }>["how"], string> = {
     twin: "written twice",
     copy: "again, smaller",
@@ -135,8 +119,8 @@ const engineLine = (state: EngineState): { kind: FeedKind; text: string } | null
     }
 };
 
-/** What a shape became: the board's own forms by name, then its freehand strokes. */
 const madeOf = (e: Extract<SketchEvent, { kind: "shape" }>) => {
+    // Each form is one of the shape's strokes.
     const freehand = e.strokes - e.forms.length;
     return [...e.forms, ...(freehand > 0 ? [plural(freehand, "stroke")] : [])].join(" + ");
 };
@@ -154,11 +138,7 @@ const PHOTO = {
     trimmed: "inkless lines dropped",
 } as const satisfies Record<Extract<SketchEvent, { kind: "photo" }>["verdict"], string>;
 
-/**
- * The line for an event, or null for one not worth a line (the engine going
- * idle). The panel gives each line one row, about 32 characters after its
- * time and kind, so the common lines say what happened in that many.
- */
+/** The panel's row holds about 32 characters after a line's time and kind, so the common lines keep within that. */
 export const formatEvent = (e: FeedEvent): { kind: FeedKind; text: string } | null => {
     switch (e.kind) {
         case "canvas":
@@ -239,29 +219,22 @@ export const formatEvent = (e: FeedEvent): { kind: FeedKind; text: string } | nu
     }
 };
 
-/**
- * Elements' lines kept as they come, per batch sent to the panel; past
- * this, they are counted into one line, so a burst (a chunk that closes
- * dozens of elements at once) reads as "+12 more" rather than a flood.
- */
+// Per batch sent to the panel; past this, a burst of elements folds into one "+12 more" line.
 const BURST = 6;
 
-/** Lines kept for `debug/feed`: a long, busy drawing writes a few thousand; the newest win. */
+// A long, busy drawing writes a few thousand lines; the newest win.
 const MAX_LOG = 5000;
 
-/** Events from the elements of the drawing, which can come many at once. */
+// One per element, so a chunk that closes dozens of elements brings dozens.
 const BUSY = new Set<FeedEvent["kind"]>(["shape", "blank", "label", "read", "unlabelled", "photo", "repeat", "restated", "held", "released"]);
 
 export type Feed = {
-    /** Stamps an event's line with the time since the drawing started; busy events past BURST are counted instead. */
     push: (event: FeedEvent) => void;
-    /** The lines since the last call, ending with one for the counted events, if any. */
+    /** The lines since the last call. */
     take: () => FeedLine[];
-    /** Every line so far (the newest MAX_LOG). */
     lines: () => FeedLine[];
 };
 
-/** Counts of the elements folded into one line, and what they became. */
 type Tally = { elements: number; strokes: number; labels: number; left: number };
 
 const tallyLine = (tally: Tally): string => {
@@ -273,7 +246,6 @@ const tallyLine = (tally: Tally): string => {
     return `+${grouped(tally.elements)} more: ${made.join(", ")}`;
 };
 
-/** Counts a busy event into the tally. */
 const count = (tally: Tally, e: FeedEvent) => {
     switch (e.kind) {
         case "shape":
@@ -293,18 +265,18 @@ const count = (tally: Tally, e: FeedEvent) => {
             tally.left++;
             return;
         case "photo":
-            // A shape the photo only trims or outlines is still drawn, and counted with its shape event.
+            // A shape the photo only trims or outlines is counted with its shape event.
             if (e.verdict !== "dropped") return;
             tally.elements++;
             tally.left++;
             return;
         default:
-            // A repeat, or a shape held or let go, is a second word on a shape already counted.
+            // A repeat, or a shape held or let go, is a shape already counted.
             return;
     }
 };
 
-/** Engine states that would say the same as the last one: the same step, or within the same quarter of a download or load. */
+// States in the same step and the same quarter of a download or load say the same, so they share a key.
 const engineKey = (state: EngineState) =>
     state.phase === "downloading"
         ? `${state.phase}:${Math.floor((state.loaded / Math.max(state.total, 1)) * 4)}`
@@ -312,11 +284,6 @@ const engineKey = (state: EngineState) =>
           ? `${state.phase}:${state.detail}:${state.progress === null ? "-" : Math.floor(state.progress * 4)}`
           : state.phase;
 
-/**
- * The feed of one drawing, started at `startedAt` (`now`'s clock). Lines
- * go to the panel in batches through `take`, at the pace the panel already
- * hears about progress.
- */
 export const createFeed = (startedAt: number, now: () => number = Date.now): Feed => {
     let log: FeedLine[] = [];
     let sent = 0;
@@ -359,14 +326,9 @@ export const createFeed = (startedAt: number, now: () => number = Date.now): Fee
     return { push, take, lines: () => [...log] };
 };
 
-/** How often the model's speed is reported while it writes. */
 const RATE_EVERY_MS = 3000;
 
-/**
- * Times one attempt of the model's writing, from the moment it starts:
- * when its first text comes, its speed every RATE_EVERY_MS as text
- * arrives, and its totals when it ends. Text arriving is the only clock.
- */
+/** Times one attempt of the model's writing. Text arriving is its only clock. */
 export const createMeter = (now: () => number = Date.now) => {
     const started = now();
     let first: number | null = null;
@@ -374,7 +336,7 @@ export const createMeter = (now: () => number = Date.now) => {
     let tokens = 0;
     let last = { at: started, tokens: 0 };
     return {
-        /** Events for a piece of text, with the attempt's tokens so far. */
+        /** `total`: the attempt's tokens so far. */
         text: (text: string, total: number): RunEvent[] => {
             const at = now();
             chars += text.length;
@@ -389,7 +351,7 @@ export const createMeter = (now: () => number = Date.now) => {
             last = { at, tokens };
             return [{ kind: "progress", chars, rate }];
         },
-        /** The attempt's totals; `total` is the engine's own count of tokens. */
+        /** `total`: the engine's own count of tokens. */
         done: (total: number, stopped: boolean): RunEvent => ({
             kind: "generated",
             tokens: Math.max(total, tokens),

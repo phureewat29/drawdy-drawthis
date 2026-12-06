@@ -2,29 +2,23 @@ import type { Crop, DriverToWebview, EngineState, WebviewConfig, WebviewToDriver
 import type { Depot, RepoFile } from "./depot.ts";
 import type { LogitsProcessor, Model, Processor, ProgressInfo, RawImage, StoppingCriteria, Transformers } from "./transformers.ts";
 
-export type EngineDeps = {
+type EngineDeps = {
     config: WebviewConfig;
     post: (message: WebviewToDriver) => void;
     onState: (state: EngineState) => void;
-    /** Where the models' files and transformers.js come from. */
     depot: Depot;
-    /** Runs jobs one at a time, the word reader's among them: a drawing never races a load or a removal. */
     enqueue: (job: () => Promise<unknown>) => void;
 };
 
-export type Engine = {
+type Engine = {
     handle: (message: Extract<DriverToWebview, { type: "prepare" | "generate" | "stop" | "forget" }>) => void;
     current: () => EngineState;
 };
 
 /**
- * The picture model: an image-to-SVG vision-language model on transformers.js
- * and WebGPU. It has every model's files downloaded once, then writes SVG
- * for a picture token by token.
- *
- * Self-contained by design: the driver serializes this function into the
- * webview, so it may only use its parameters, browser globals and what it
- * defines itself.
+ * The picture model on transformers.js and WebGPU, writing SVG token by token.
+ * Self-contained: the driver serializes this function into the webview, so it may use only its
+ * parameters, browser globals and what it defines itself.
  */
 export const createEngine = ({ config, post, onState, depot, enqueue }: EngineDeps): Engine => {
     const { model: MODEL, reader: READER } = config;
@@ -32,31 +26,24 @@ export const createEngine = ({ config, post, onState, depot, enqueue }: EngineDe
     /** Enough for the longest SVGs the model writes, well inside its context. */
     const MAX_NEW_TOKENS = 16384;
     /**
-     * The model reads a square this many pixels on a side: the picture scaled
-     * to fit and centred on grey, exactly as its reference code prepares it.
-     * Padded any other way, it takes the bars for part of the picture and
-     * draws a square canvas.
+     * The picture scaled to fit a square this side and centred on grey, as the model's reference
+     * code prepares it. Padded any other way, the model takes the bars for part of the picture.
      */
     const SIDE = 2048;
     const PAD_GREY = "rgb(127, 127, 127)";
     /**
-     * Low, for notes, plans and diagrams: their words and lines come out
-     * exact. Sampling, not always the likeliest word, keeps the model out of
-     * the ruts that greedy decoding falls into, such as one letter drawn
-     * over and over.
+     * Low, so words and lines come out exact. Sampling rather than greedy decoding keeps the model
+     * out of ruts such as one letter drawn over and over.
      */
     const TEMPERATURE = 0.2;
     /**
-     * After a loop, each retry samples this much more freely, up to
-     * MAX_TEMPERATURE, to leave the rut: for its first HEAT_TOKENS tokens, an
-     * element or two (assumed enough, not measured), then at TEMPERATURE
-     * again. Kept up, the heat shows in the drawing: one drawn at 0.8 from
-     * its 7,900th character on came out as scribbles.
+     * Each retry after a loop samples this much hotter, for HEAT_TOKENS tokens (an element or two:
+     * assumed, not measured). Kept up, heat shows: a drawing at 0.8 from its 7,900th character on came out as scribbles.
      */
     const RETRY_HEAT = 0.3;
     const MAX_TEMPERATURE = 1;
     const HEAT_TOKENS = 200;
-    /** Has the first `tokens` tokens sampled at `hot` rather than TEMPERATURE: it runs after the library has divided the logits by TEMPERATURE. */
+    /** Samples the first `tokens` tokens at `hot`: it runs after the library has divided the logits by TEMPERATURE. */
     const heatedFor = (hot: number, tokens: number): LogitsProcessor => {
         let written = 0;
         return (_ids, logits) => {
@@ -67,7 +54,6 @@ export const createEngine = ({ config, post, onState, depot, enqueue }: EngineDe
     };
     const TEXT_EVERY_MS = 100;
     const PROGRESS_EVERY_MS = 150;
-    /** An unused model gives its GPU memory back after this long. */
     const IDLE_UNLOAD_MS = 15 * 60 * 1000;
 
     type Precision = "fp16" | "fp32";
@@ -75,7 +61,6 @@ export const createEngine = ({ config, post, onState, depot, enqueue }: EngineDe
     type GpuNavigator = Navigator & { gpu?: { requestAdapter(options?: object): Promise<GpuAdapter | null> } };
 
     const describe = (err: unknown) => (err instanceof Error ? err.message : String(err));
-    const log = (level: "info" | "warn" | "error", message: string) => post({ type: "log", level, message });
 
     let state: EngineState = { phase: "idle" };
     const setState = (next: EngineState) => {
@@ -84,13 +69,12 @@ export const createEngine = ({ config, post, onState, depot, enqueue }: EngineDe
         onState(next);
     };
 
-    /** The one-time download: the picture model at this precision, and the word reader, which loads its own files later. */
+    /** The one-time download covers the word reader too. */
     const filesFor = (precision: Precision): RepoFile[] => [
         ...[...MODEL.shared, ...MODEL[precision].files].map((file) => ({ repo: MODEL, file })),
         ...[READER.detector, READER.recogniser].flatMap((repo) => repo.files.map((file) => ({ repo, file }))),
     ];
 
-    /** WebGPU and its precision, or why this browser can't run the model. */
     let probed: Promise<{ precision: Precision } | { reason: string }> | null = null;
     const probe = () => {
         probed ??= (async () => {
@@ -123,7 +107,6 @@ export const createEngine = ({ config, post, onState, depot, enqueue }: EngineDe
         idleTimer = setTimeout(() => void unload(), IDLE_UNLOAD_MS);
     };
 
-    /** Downloads what is missing, then loads the model onto the GPU. */
     const load = async (): Promise<void> => {
         if (model && processor) return;
         const support = await probe();
@@ -145,8 +128,7 @@ export const createEngine = ({ config, post, onState, depot, enqueue }: EngineDe
                 const finished = info.loaded >= info.total;
                 if (!finished && now - reportedAt < PROGRESS_EVERY_MS) return;
                 reportedAt = now;
-                // Once every byte is in, ONNX Runtime builds the GPU sessions,
-                // which takes a while and reports nothing.
+                // Once every byte is in, ONNX Runtime builds the GPU sessions, which takes a while and reports nothing.
                 setState(
                     finished
                         ? { phase: "loading", progress: null, detail: "Preparing the GPU" }
@@ -192,11 +174,7 @@ export const createEngine = ({ config, post, onState, depot, enqueue }: EngineDe
         }
     };
 
-    /**
-     * The picture as the model reads it: cropped, flattened onto white (it
-     * was trained on opaque pictures), scaled up or down to fit SIDE × SIDE
-     * and centred on grey. Also its size, cropped and scaled, for the feed.
-     */
+    /** Flattened onto white: the model was trained on opaque pictures. */
     const prepareImage = async (lib: Transformers, blob: Blob, crop: Crop | null) => {
         const image = await decode(blob);
         const [x0, y0] = crop?.topLeft ?? [0, 0];
@@ -205,47 +183,41 @@ export const createEngine = ({ config, post, onState, depot, enqueue }: EngineDe
         const sy = y0 * image.height;
         const sw = Math.max(1, (x1 - x0) * image.width);
         const sh = Math.max(1, (y1 - y0) * image.height);
-        /** The picture at w × h, on white, centred in a canvas of side × side (grey around it). */
-        const draw = (w: number, h: number, side = 0) => {
-            const canvas = document.createElement("canvas");
-            canvas.width = Math.max(w, side);
-            canvas.height = Math.max(h, side);
-            const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
-            ctx.imageSmoothingQuality = "high";
-            ctx.fillStyle = PAD_GREY;
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
-            const x = Math.floor((canvas.width - w) / 2);
-            const y = Math.floor((canvas.height - h) / 2);
-            ctx.fillStyle = "#ffffff";
-            ctx.fillRect(x, y, w, h);
-            ctx.drawImage(image, sx, sy, sw, sh, x, y, w, h);
-            return ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-        };
         const fit = SIDE / Math.max(sw, sh);
         const width = Math.max(1, Math.round(sw * fit));
         const height = Math.max(1, Math.round(sh * fit));
-        const raw: RawImage = new lib.RawImage(draw(width, height, SIDE), SIDE, SIDE, 4);
+        const canvas = document.createElement("canvas");
+        canvas.width = SIDE;
+        canvas.height = SIDE;
+        const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+        ctx.imageSmoothingQuality = "high";
+        ctx.fillStyle = PAD_GREY;
+        ctx.fillRect(0, 0, SIDE, SIDE);
+        const x = Math.floor((SIDE - width) / 2);
+        const y = Math.floor((SIDE - height) / 2);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(x, y, width, height);
+        ctx.drawImage(image, sx, sy, sw, sh, x, y, width, height);
+        const raw: RawImage = new lib.RawImage(ctx.getImageData(0, 0, SIDE, SIDE).data, SIDE, SIDE, 4);
         if ("close" in image && typeof image.close === "function") image.close();
         return { raw, picture: { width: Math.round(sw), height: Math.round(sh) }, scaled: { width, height } };
     };
 
-    /** The prompt's length in tokens, from the processor's `input_ids` (shaped batch × tokens), if it has them. */
+    /** From the processor's `input_ids`, shaped batch × tokens, if it has them. */
     const promptTokens = (inputs: Record<string, unknown>): number | null => {
         const dims = (inputs.input_ids as { dims?: unknown } | undefined)?.dims;
         const last = Array.isArray(dims) ? dims[dims.length - 1] : undefined;
         return typeof last === "number" ? last : null;
     };
 
-    // A drawing in progress, and drawings stopped before they began.
     let stopping: StoppingCriteria | null = null;
     let generatingRun: string | null = null;
     const cancelled = new Set<string>();
 
     const generate = async (message: Extract<DriverToWebview, { type: "generate" }>) => {
         const { runId } = message;
-        const started = performance.now();
         if (cancelled.delete(runId)) {
-            post({ type: "gen-done", runId, tokens: 0, ms: 0, stopped: true });
+            post({ type: "gen-done", runId, tokens: 0, stopped: true });
             return;
         }
         clearTimeout(idleTimer);
@@ -254,13 +226,13 @@ export const createEngine = ({ config, post, onState, depot, enqueue }: EngineDe
             const lib = await depot.library();
             const { raw, picture, scaled } = await prepareImage(lib, message.image, message.crop);
             if (cancelled.delete(runId)) {
-                post({ type: "gen-done", runId, tokens: 0, ms: Math.round(performance.now() - started), stopped: true });
+                post({ type: "gen-done", runId, tokens: 0, stopped: true });
                 return;
             }
             // Carrying on after a loop: the SVG so far is the start of the answer.
             const inputs = await processor!(raw, PROMPT + message.prefix);
-            const heat = message.tries > 0 ? { temperature: Math.min(MAX_TEMPERATURE, TEMPERATURE + RETRY_HEAT * message.tries), tokens: HEAT_TOKENS } : null;
-            post({ type: "gen-started", runId, info: { picture, scaled, side: SIDE, temperature: TEMPERATURE, heat, promptTokens: promptTokens(inputs) } });
+            const heat = message.tries > 0 ? Math.min(MAX_TEMPERATURE, TEMPERATURE + RETRY_HEAT * message.tries) : null;
+            post({ type: "gen-started", runId, info: { picture, scaled, temperature: TEMPERATURE, heat, promptTokens: promptTokens(inputs) } });
             stopping = new lib.InterruptableStoppingCriteria();
             generatingRun = runId;
             let buffered = "";
@@ -287,22 +259,16 @@ export const createEngine = ({ config, post, onState, depot, enqueue }: EngineDe
                 ...inputs,
                 do_sample: true,
                 temperature: TEMPERATURE,
-                logits_processor: heat ? [heatedFor(heat.temperature, heat.tokens)] : [],
+                logits_processor: heat === null ? [] : [heatedFor(heat, HEAT_TOKENS)],
                 max_new_tokens: MAX_NEW_TOKENS,
                 repetition_penalty: 1.0,
                 streamer,
                 stopping_criteria: [stopping],
             });
             send();
-            post({
-                type: "gen-done",
-                runId,
-                tokens,
-                ms: Math.round(performance.now() - started),
-                stopped: stopping.interrupted,
-            });
+            post({ type: "gen-done", runId, tokens, stopped: stopping.interrupted });
         } catch (err) {
-            log("error", `drawing failed: ${describe(err)}`);
+            post({ type: "log", level: "error", message: `drawing failed: ${describe(err)}` });
             post({ type: "gen-failed", runId, message: `The picture model failed: ${describe(err)}` });
         } finally {
             stopping = null;
@@ -312,7 +278,6 @@ export const createEngine = ({ config, post, onState, depot, enqueue }: EngineDe
         }
     };
 
-    /** Deletes every downloaded file, so the device gets its space back. */
     const forget = async () => {
         await unload();
         await depot.clear();
@@ -335,7 +300,6 @@ export const createEngine = ({ config, post, onState, depot, enqueue }: EngineDe
         }
     };
 
-    // Tell the panel early whether this browser can run the model at all.
     void probe().then((support) =>
         setState("reason" in support ? { phase: "unsupported", reason: support.reason } : { phase: "idle", precision: support.precision })
     );

@@ -1,10 +1,3 @@
-/**
- * Turns a drawable SVG element into what Draw This! can draw: filled and
- * stroked outlines and text, in board coordinates. Paint servers become one
- * colour (a gradient's average, a pattern's ink); `use`, symbols and markers
- * are expanded in place.
- */
-
 import { mix, toHex, type Rgba } from "./color.ts";
 import { isRendered, textLines, type SvgNode } from "./document.ts";
 import { flatten, transformSubpaths, type Polyline } from "./path.ts";
@@ -33,15 +26,11 @@ import {
     type Point,
 } from "./transform.ts";
 
-/**
- * A colour as hex, and how opaque it ends up (colour alpha × opacities).
- * `shaded` marks a gradient: the lit paper, board or desk of a photo;
- * `hatch` a pattern of parallel lines, drawn as hatching.
- */
+/** `alpha`: colour alpha × opacities. `shaded`: a gradient, the lit paper, board or desk of a photo. `hatch`: a pattern of parallel lines. */
 export type Paint = { color: string; alpha: number; shaded?: true; hatch?: Hatching };
 
-/** The lines of a hatch pattern on the board (see `patternHatch`): their slant in degrees, 0 level, and the distance between them. */
-export type Hatching = { angle: number; spacing: number };
+/** `angle` in degrees, 0 level; `spacing` between the lines, on the board. */
+type Hatching = { angle: number; spacing: number };
 
 export type Dash = "solid" | "dashed" | "dotted";
 
@@ -51,15 +40,15 @@ export type ShapePrimitive = {
     fill: Paint | null;
     fillRule: "nonzero" | "evenodd";
     stroke: { paint: Paint; width: number; dash: Dash } | null;
-    /** Set when the stroke is ink the SVG never coloured (see `uncolouredLine`). */
+    /** The stroke is ink the SVG never coloured (see `uncolouredLine`). */
     uncoloured?: true;
-    /** Set on a marker's shapes, drawn at a line's end: an arrow's head, say. */
+    /** A marker's shape, such as an arrow's head. */
     marker?: true;
 };
 
 export type TextPrimitive = {
     kind: "text";
-    /** The baseline's anchor point, in board coordinates. */
+    /** The baseline's anchor, on the board. */
     x: number;
     y: number;
     text: string;
@@ -67,19 +56,16 @@ export type TextPrimitive = {
     paint: Paint;
     anchor: "start" | "middle" | "end";
     bold: boolean;
-    /** The length the picture fits its text to (`textLength`), on the board, if it sets one. */
     textLength?: number;
-    /** Extra room after each character (`letter-spacing`), on the board. */
     letterSpacing: number;
-    /** Which way the baseline runs, in radians clockwise from level (the board's y points down). */
+    /** The baseline's direction, in radians clockwise from level (the board's y points down). */
     angle: number;
 };
 
 export type Primitive = ShapePrimitive | TextPrimitive;
 
-export type SceneContext = {
+type SceneContext = {
     byId: (id: string) => SvgNode | undefined;
-    /** The document's `<style>` rules; they beat attributes and lose to `style`. */
     rules?: () => readonly CssRule[];
     /** Maps the root's user space (its viewBox) to the board. */
     rootMatrix: Matrix;
@@ -106,7 +92,7 @@ const stopColor = (stop: SvgNode): { offset: number; color: Rgba } | null => {
     return { offset, color: { ...style.fill.color, a: style.fill.color.a * (Number.isFinite(opacity) ? opacity : 1) } };
 };
 
-/** The average colour of a gradient over its length, stops linearly blended. */
+/** Over the gradient's length, stops linearly blended. */
 export const gradientAverage = (node: SvgNode, byId: SceneContext["byId"], depth = 0): Rgba | null => {
     const stops = node.children.filter((c) => c.name === "stop").map(stopColor).filter((s) => s !== null);
     if (stops.length === 0) {
@@ -130,15 +116,10 @@ export const gradientAverage = (node: SvgNode, byId: SceneContext["byId"], depth
     return mix(parts.filter((p) => p.weight > 0)) ?? ordered[0].color;
 };
 
-/** Whether a rect's side, as written, spans a tile side of `tile`. */
 const spans = (value: string | undefined, tile: number) =>
     value?.trim().endsWith("%") ? parseFloat(value) >= 100 : length(value) >= tile;
 
-/**
- * A pattern's ink: the colour of the first thing it paints, and whether
- * that is a backdrop filling the whole tile, which makes the pattern a
- * textured solid colour rather than marks on what is under it.
- */
+/** The colour of the first thing a pattern paints, and whether that is a backdrop filling the tile: a textured solid rather than marks. */
 const patternInk = (node: SvgNode): { color: Rgba; solid: boolean } | null => {
     const [tileWidth, tileHeight] = [length(node.attrs.width), length(node.attrs.height)];
     const walk = (n: SvgNode, style: ComputedStyle): { color: Rgba; solid: boolean } | null => {
@@ -167,11 +148,10 @@ const PARALLEL = 0.05;
 /** Pattern lines fainter than this (opacity) are texture, as a page's printed rules or a weave, and stay a tint. */
 const HATCH_INK = 0.5;
 
-/** How much of the segment from `a` to `b` lies inside a tile `width` by `height` at the origin. */
 const lengthInTile = (a: Point, b: Point, width: number, height: number): number => {
     const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
     let [from, to] = [0, 1];
-    // Each side of the tile cuts the segment's span short where it crosses (Liang-Barsky).
+    // Liang-Barsky clipping.
     for (const [p, q] of [[-dx, a[0]], [dx, width - a[0]], [-dy, a[1]], [dy, height - a[1]]]) {
         if (p === 0 && q < 0) return 0;
         if (p < 0) from = Math.max(from, q / p);
@@ -180,13 +160,8 @@ const lengthInTile = (a: Point, b: Point, width: number, height: number): number
     return to > from ? (to - from) * Math.hypot(dx, dy) : 0;
 };
 
-/**
- * The hatching a pattern draws: parallel straight lines and nothing else, as
- * a plan's section hatch or a sketch's shading is written. On the board it
- * is hatching at their slant and spacing, after the pattern's own transform
- * and `matrix`, in the colour of their pen. Null for any other pattern
- * (paper grain, dots, a grid, a backdrop with marks), which stays a tint.
- */
+// Parallel straight lines and nothing else, as a plan's section hatch or a sketch's shading is written.
+// Any other pattern (paper grain, dots, a grid, a backdrop with marks) stays a tint.
 const patternHatch = (node: SvgNode, matrix: Matrix): { color: Rgba; hatch: Hatching } | null => {
     const [width, height] = [length(node.attrs.width), length(node.attrs.height)];
     if (node.attrs.patternUnits !== "userSpaceOnUse" || !(width > 0 && height > 0)) return null;
@@ -217,18 +192,12 @@ const patternHatch = (node: SvgNode, matrix: Matrix): { color: Rgba; hatch: Hatc
     return { color: pen, hatch: { angle: (Math.atan2(dy, dx) * 180) / Math.PI, spacing } };
 };
 
-/**
- * The ink of a shape painted with nothing, neither fill nor stroke, that its
- * own style or a group's gives a pen's width, caps, joins or dashes but never
- * a colour: the model meant a line and left out its colour, as when it writes
- * a group of pencil lines with `stroke-width` but no `stroke`. Drawn black,
- * which becomes the board's ink; the photo picks the pen where it shows one,
- * and drops the line where it shows no ink along it. Null for any other shape.
- */
+// A shape with neither fill nor stroke whose style gives a pen's width, caps, joins or dashes but no colour:
+// the model meant a line and left out its colour. Drawn black, which becomes the board's ink.
 const uncolouredLine = (style: ComputedStyle): Paint | null =>
     style.pen === "uncoloured" && style.opacity * style.strokeOpacity > 0 ? { color: "#000000", alpha: style.opacity * style.strokeOpacity } : null;
 
-/** The paint `ref` stands for; `matrix` places a hatch pattern's lines on the board. */
+/** `matrix` places a hatch pattern's lines on the board. */
 const resolvePaint = (ref: PaintRef, style: ComputedStyle, opacity: number, byId: SceneContext["byId"], matrix: Matrix = IDENTITY): Paint | null => {
     let color: Rgba | null = null;
     let weaken = 1;
@@ -267,7 +236,6 @@ const resolvePaint = (ref: PaintRef, style: ComputedStyle, opacity: number, byId
     return { color: toHex(color), alpha, ...(shaded ? { shaded: true } : {}), ...(hatch ? { hatch } : {}) };
 };
 
-/** A number attribute set on the node or the nearest ancestor that sets it; 0 if none does. */
 const inheritedNumber = (node: SvgNode, name: string): number => {
     for (let n: SvgNode | null = node; n; n = n.parent) {
         const value = parseFloat(n.attrs[name] ?? "");
@@ -282,7 +250,6 @@ const dashOf = (dash: number[] | null, width: number): Dash => {
     return on <= Math.max(width * 1.5, 1.5) ? "dotted" : "dashed";
 };
 
-/** The transform a nested `<svg>` or `<symbol>` adds for its viewport. */
 const viewportMatrix = (node: SvgNode, width: number, height: number): Matrix => {
     const vb = parseViewBox(node.attrs.viewBox);
     const x = length(node.attrs.x);
@@ -300,11 +267,10 @@ const ownMatrix = (node: SvgNode, isRoot: boolean, ctx: SceneContext): Matrix =>
     return own;
 };
 
-/** Style and placement inherited from a node's ancestors, cached per node. */
 export const createSceneReader = (ctx: SceneContext) => {
     const cache = new WeakMap<SvgNode, { style: ComputedStyle; matrix: Matrix }>();
 
-    /** A node's attributes with its `<style>` rules folded in: attributes < rules < `style`. */
+    // Attributes < `<style>` rules < the `style` attribute.
     const declared = (node: SvgNode): Record<string, string> => {
         const sheet = declarationsFor(ctx.rules?.() ?? [], node.name, node.attrs);
         return Object.keys(sheet).length === 0 ? node.attrs : { ...node.attrs, ...sheet, style: node.attrs.style ?? "" };
@@ -337,10 +303,10 @@ export const createSceneReader = (ctx: SceneContext) => {
         const stroke = strokePaint && width > 0 ? { paint: strokePaint, width, dash: dashOf(style.dash, width) } : null;
         const shape: ShapePrimitive = { kind: "shape", outline, fill, fillRule: style.fillRule, stroke, ...(guessed && stroke ? { uncoloured: true } : {}) };
         const own: Primitive[] = fill || stroke ? [shape] : [];
-        return [...own, ...markers(subpaths.length > 0 ? outline : [], style, m, depth)];
+        return [...own, ...markers(outline, style, m, depth)];
     };
 
-    /** Marker content placed at the path's first or last vertex, as the spec lays it out. */
+    // Placed at the path's first or last vertex, as the spec lays it out.
     const markers = (outline: Polyline[], style: ComputedStyle, m: Matrix, depth: number): Primitive[] => {
         if (depth >= MAX_DEPTH || (!style.markerStart && !style.markerEnd)) return [];
         const open = outline.filter((p) => p.points.length >= 2);
@@ -380,7 +346,6 @@ export const createSceneReader = (ctx: SceneContext) => {
         ];
     };
 
-    /** One text primitive per line, each at its own baseline: wrapped notes stay wrapped. */
     const textPrimitive = (node: SvgNode, style: ComputedStyle, m: Matrix): Primitive[] => {
         const paint = resolvePaint(style.fill, style, style.fillOpacity, ctx.byId);
         if (!paint) return [];
@@ -429,7 +394,6 @@ export const createSceneReader = (ctx: SceneContext) => {
         return renderNode(ref, style, placed, depth + 1);
     };
 
-    /** Draws `node` given its parent's style and placement. */
     const renderNode = (node: SvgNode, parentStyle: ComputedStyle, parentMatrix: Matrix, depth: number): Primitive[] => {
         if (depth > MAX_DEPTH) return [];
         const style = cascade(parentStyle, declared(node));
@@ -451,7 +415,6 @@ export const createSceneReader = (ctx: SceneContext) => {
         }
     };
 
-    /** The primitives for one drawable the stream reported. */
     const primitivesOf = (node: SvgNode): Primitive[] => {
         if (!isRendered(node) || !node.parent) return [];
         const parent = contextOf(node.parent);

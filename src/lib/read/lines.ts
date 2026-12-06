@@ -1,9 +1,7 @@
 /**
- * Where the writing is. The detector marks each pixel of the picture with
- * how likely it is to lie on writing, and every patch of likely pixels
- * becomes a box around one line. The steps and their settings are the
- * detector's own (its reference post-processing), so its boxes come out as
- * it was tuned for.
+ * Where the writing is: every patch of likely pixels in the word reader's
+ * detector map becomes a box around one line. The steps and settings are the
+ * detector's reference post-processing, so its boxes come out as it was tuned for.
  */
 
 import type { Point } from "../draw/geometry.ts";
@@ -16,33 +14,14 @@ export type WritingMap = Size & { data: Uint8Array };
 /** A box around one line of writing, which may lean: its corners clockwise from the top left, in the picture's pixels. */
 export type Quad = readonly [Point, Point, Point, Point];
 
-export type LineBox = {
-    quad: Quad;
-    /** How sure the detector is that the box holds writing, from 0 to 1. */
-    sureness: number;
-};
-
-/**
- * The detector's input: the picture with its long side at most `longest`
- * pixels, scaled up until its short side has `shortest` where that keeps
- * the long side in bounds, each side a multiple of `step`.
- */
 const INPUT = { longest: 2000, shortest: 736, step: 32 } as const;
 
-/**
- * `ink`: how likely a pixel must be to count as writing. `sure`: how likely
- * a patch's pixels must be on average for it to be a line. `grow`: the
- * detector marks only a line's core, so its box grows on every side by this
- * much of its area over its perimeter. `speck`: a patch whose short side is
- * under this many pixels of the map is no line; nor is a box with a side of
- * `speck` picture pixels or less.
- */
+/** `grow`: the detector marks only a line's core, so its box grows on every side by this much of its area over its perimeter. */
 const BOX = { ink: 0.3, sure: 0.5, grow: 1.6, speck: 3 } as const;
 
 /** Lines whose tops are within this many picture pixels read left to right, as one row. */
 const ROW = 10;
 
-/** The size the detector reads a picture of `picture` pixels at. */
 export const detectorSize = (picture: Size): Size => {
     const [long, short] = [Math.max(picture.width, picture.height), Math.min(picture.width, picture.height)];
     const shrink = Math.min(1, INPUT.longest / long);
@@ -51,7 +30,7 @@ export const detectorSize = (picture: Size): Size => {
     return { width: side(picture.width), height: side(picture.height) };
 };
 
-/** A pixel is on when it or its neighbour to the left, above or above-left is likely writing, so a line's letters join up. */
+/** A pixel is on when it or its neighbour left, above or above-left is likely writing, so a line's letters join up. */
 const maskOf = ({ width, height, data }: WritingMap): Uint8Array => {
     const least = BOX.ink * 255;
     const mask = new Uint8Array(width * height);
@@ -68,9 +47,8 @@ const maskOf = ({ width, height, data }: WritingMap): Uint8Array => {
 };
 
 /**
- * The patches of joined-up pixels in `mask` (corners count as joined), each
- * as the two ends of every row it covers: enough to box it. Loops and
- * mutates for speed: a map has a million pixels or more.
+ * The patches of joined-up pixels in `mask`, each as the two ends of every
+ * row it covers. Loops and mutates for speed: a map has a million pixels or more.
  */
 const patchesOf = (mask: Uint8Array, width: number, height: number): Point[][] => {
     const seen = new Uint8Array(mask.length);
@@ -86,7 +64,6 @@ const patchesOf = (mask: Uint8Array, width: number, height: number): Point[][] =
             const i = stack[--size];
             const [x, y] = [i % width, (i / width) | 0];
             if (y < top || y > bottom) {
-                // A row the patch reaches for the first time.
                 if (y < top) top = y;
                 if (y > bottom) bottom = y;
                 first[y] = x;
@@ -159,7 +136,6 @@ const cornersOf = ({ centre, axis, along, across }: Leaning): Point[] =>
         centre[1] + (u * along * axis[1] + v * across * axis[0]) / 2,
     ]);
 
-/** How likely the map's pixels inside `box` are writing on average, from 0 to 1. */
 const surenessOf = (map: WritingMap, box: Leaning): number => {
     const corners = cornersOf(box);
     const xs = corners.map((p) => p[0]);
@@ -179,13 +155,12 @@ const surenessOf = (map: WritingMap, box: Leaning): number => {
     return count === 0 ? 0 : sum / count / 255;
 };
 
-/** The box grown from a line's core to the whole line (see BOX.grow). */
 const grown = (box: Leaning): Leaning => {
     const margin = (box.along * box.across * BOX.grow) / (2 * (box.along + box.across));
     return { ...box, along: box.along + 2 * margin, across: box.across + 2 * margin };
 };
 
-/** Four corners in order: clockwise from the top left, the two leftmost being the left side. */
+/** Clockwise from the top left, the two leftmost corners being the left side. */
 const clockwise = (corners: readonly Point[]): Quad => {
     const byX = corners.toSorted((a, b) => a[0] - b[0]);
     const [topLeft, bottomLeft] = byX.slice(0, 2).toSorted((a, b) => a[1] - b[1]);
@@ -195,36 +170,33 @@ const clockwise = (corners: readonly Point[]): Quad => {
 
 const distance = (a: Point, b: Point) => Math.hypot(b[0] - a[0], b[1] - a[1]);
 
-/** Boxes top to bottom, those of one row (see ROW) left to right. */
-const inReadingOrder = (boxes: readonly LineBox[]): LineBox[] => {
-    const down = boxes.toSorted((a, b) => a.quad[0][1] - b.quad[0][1]);
+const inReadingOrder = (boxes: readonly Quad[]): Quad[] => {
+    const down = boxes.toSorted((a, b) => a[0][1] - b[0][1]);
     let row = 0;
     const rows = down.map((box, i) => {
-        if (i > 0 && box.quad[0][1] - down[i - 1].quad[0][1] >= ROW) row++;
+        if (i > 0 && box[0][1] - down[i - 1][0][1] >= ROW) row++;
         return row;
     });
     return down
         .map((box, i) => ({ box, row: rows[i] }))
-        .toSorted((a, b) => a.row - b.row || a.box.quad[0][0] - b.box.quad[0][0])
+        .toSorted((a, b) => a.row - b.row || a.box[0][0] - b.box[0][0])
         .map(({ box }) => box);
 };
 
-/** The lines of writing the detector's `map` shows, as boxes in a picture of `picture` pixels, in reading order. */
-export const findLines = (map: WritingMap, picture: Size): LineBox[] => {
+export const findLines = (map: WritingMap, picture: Size): Quad[] => {
     const toPicture = ([x, y]: Point): Point => [
         Math.min(picture.width - 1, Math.max(0, Math.round((x / map.width) * picture.width))),
         Math.min(picture.height - 1, Math.max(0, Math.round((y / map.height) * picture.height))),
     ];
-    const boxes = patchesOf(maskOf(map), map.width, map.height).flatMap((ends): LineBox[] => {
+    const boxes = patchesOf(maskOf(map), map.width, map.height).flatMap((ends): Quad[] => {
         const core = smallestAround(hullOf(ends));
         if (!core || Math.min(core.along, core.across) < BOX.speck) return [];
-        const sureness = surenessOf(map, core);
-        if (sureness < BOX.sure) return [];
+        if (surenessOf(map, core) < BOX.sure) return [];
         const whole = grown(core);
         if (Math.min(whole.along, whole.across) < BOX.speck + 2) return [];
         const quad = clockwise(cornersOf(whole).map(toPicture));
         if (distance(quad[0], quad[1]) <= BOX.speck || distance(quad[0], quad[3]) <= BOX.speck) return [];
-        return [{ quad, sureness }];
+        return [quad];
     });
     return inReadingOrder(boxes);
 };

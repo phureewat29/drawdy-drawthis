@@ -1,25 +1,23 @@
 /**
- * Fills a region with zig-zag strokes, the way a hand hatches with a pencil:
- * parallel scanlines at an angle, each run joined to the next row's run while
- * they overlap, so a region becomes a few long strokes instead of hundreds
- * of short ones.
+ * Fills a region with zig-zag strokes, the way a hand hatches with a pencil: each scanline's run joins the
+ * next row's while they overlap, so a region becomes a few long strokes instead of hundreds of short ones.
  */
 
 import type { Point } from "./geometry.ts";
 
-export type HatchOptions = {
-    /** Hatch direction in degrees; 0 is horizontal. */
+type HatchOptions = {
+    /** Degrees; 0 is horizontal. */
     angle: number;
-    /** Distance between rows. */
     spacing: number;
-    /** Kept clear of the edge on each end of a row (half the pen width keeps ink inside). */
+    /** Kept clear of the edge at each end of a row: half the pen width keeps ink inside. */
     inset: number;
     fillRule: "nonzero" | "evenodd";
     /** Longest sideways step allowed when joining one row to the next. */
     maxJump: number;
-    /** Points per stroke at most; longer strokes are split. */
-    maxPoints?: number;
 };
+
+/** Points per stroke at most; past it a new stroke starts. */
+const MAX_POINTS = 800;
 
 type Edge = { x1: number; y1: number; x2: number; y2: number; yMin: number; yMax: number; dir: 1 | -1 };
 
@@ -27,7 +25,6 @@ type Span = { x0: number; x1: number };
 
 type Chain = { points: Point[]; last: Span; endRight: boolean; extended: boolean };
 
-/** The inside runs of one row, by the fill rule. */
 const spansAt = (edges: readonly Edge[], y: number, fillRule: HatchOptions["fillRule"]): Span[] => {
     const hits: { x: number; dir: number }[] = [];
     for (const e of edges) {
@@ -53,7 +50,6 @@ const spansAt = (edges: readonly Edge[], y: number, fillRule: HatchOptions["fill
 
 export const hatch = (rings: readonly (readonly Point[])[], options: HatchOptions): Point[][] => {
     const { spacing, inset, fillRule, maxJump } = options;
-    const maxPoints = options.maxPoints ?? 800;
     if (!(spacing > 0)) return [];
     const rad = (options.angle * Math.PI) / 180;
     const cos = Math.cos(rad);
@@ -113,7 +109,7 @@ export const hatch = (rings: readonly (readonly Point[])[], options: HatchOption
                     bestOverlap = overlap;
                 }
             }
-            if (best && best.points.length + 2 <= maxPoints) {
+            if (best && best.points.length + 2 <= MAX_POINTS) {
                 if (best.endRight) best.points.push([span.x1, y], [span.x0, y]);
                 else best.points.push([span.x0, y], [span.x1, y]);
                 best.endRight = !best.endRight;

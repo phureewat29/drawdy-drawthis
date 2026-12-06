@@ -6,7 +6,6 @@ import type { Label } from "./plan.ts";
 import { createSketcher } from "./sketcher.ts";
 import { createWords, type Verdict } from "./words.ts";
 
-/** A level box in the picture, `width` × `height` from its top left corner. */
 const box = (x: number, y: number, width: number, height: number): Quad => [
     [x, y],
     [x + width, y],
@@ -15,17 +14,14 @@ const box = (x: number, y: number, width: number, height: number): Quad => [
 ];
 
 const PICTURE = { width: 400, height: 300 };
-/** A drawing twice the picture's size. */
 const DRAWING = { x: 0, y: 0, width: 800, height: 600 };
 
-/** Lines as read; `doubts` are the places in a line's text of the letters the reader doubts. */
 const readingOf = (...lines: [quad: Quad, text: string, sureness: number, doubts?: number[]][]): Reading => ({
     picture: PICTURE,
     lines: lines.map(([quad, text, sureness, doubts = []]) => ({ quad, text, sureness, doubts })),
     unread: [],
 });
 
-/** A label the model writes, by its box on the board. */
 const label = (x: number, y: number, width: number, fontSize: number, text = "words"): Label => ({
     x,
     y,
@@ -38,7 +34,6 @@ const label = (x: number, y: number, width: number, fontSize: number, text = "wo
     align: "left",
 });
 
-/** The lines a label left out mended; null for one that stays. */
 const mendsOf = (verdict: Verdict) => (verdict.keep ? null : verdict.mended);
 
 describe("a picture's words from two readers", () => {
@@ -50,7 +45,6 @@ describe("a picture's words from two readers", () => {
         expect(text).toMatchObject({ kind: "text", text: "Step 1", anchor: "start", textLength: 288, angle: 0 });
         expect(text.x).toBeCloseTo(106);
         expect(text.fontSize).toBeCloseTo(0.62 * 40);
-        // The baseline lies a little under the middle of the box.
         expect(text.y).toBeGreaterThan(220);
         expect(text.y).toBeLessThan(240);
         expect(words.sure()).toEqual([]);
@@ -83,7 +77,6 @@ describe("a picture's words from two readers", () => {
         const words = createWords({ ...readingOf([box(50, 100, 150, 20), "Step 1", 0.95]), unread: [box(300, 200, 20, 20)] }, DRAWING);
         expect(words.judge(label(110, 400, 250, 24, "To increase the"))).toEqual({ keep: false, why: "unseen", mended: [] });
         expect(words.judge(label(110, 400, 60, 24, "July")).keep).toBe(false);
-        // A lone letter or number is what the reader misses.
         expect(words.judge(label(110, 400, 30, 24, "Y")).keep).toBe(true);
         expect(words.judge(label(110, 400, 60, 24, "18.5°")).keep).toBe(true);
         // Where it found writing, whatever it made of it, the model's words stand.
@@ -112,7 +105,6 @@ describe("a picture's words from two readers", () => {
 
     it("leaves out a label unlike the doubted line it lies on, and keeps the line for one that reads like it", () => {
         const words = createWords(readingOf([box(50, 100, 150, 20), "Can I trvst", 0.86]), DRAWING);
-        // The model's own words, where the reader saw other letters.
         expect(words.judge(label(110, 205, 250, 24, "What is that"))).toEqual({ keep: false, why: "unlike", mended: [] });
         expect(words.judge(label(110, 205, 250, 24, "can I trust")).keep).toBe(true);
         expect(words.rest()).toEqual([]);
@@ -147,7 +139,6 @@ describe("a picture's words from two readers", () => {
         const reading = readingOf([box(100, 100, 40, 40), "17°", 0.97], [box(135, 102, 15, 15), "oc", 0.75]);
         const words = createWords(reading, DRAWING);
         expect(words.judge(label(204, 204, 90, 60, "17")).keep).toBe(false);
-        // The doubted line is still the reader's to write.
         expect(words.rest().map((line) => line.text.text)).toEqual(["17°", "oc"]);
         // A label mostly past the sure line stands in for the doubted one.
         const others = createWords(reading, DRAWING);
@@ -190,7 +181,6 @@ describe("where the read letters are", () => {
 });
 
 describe("a letter the reader doubts, in a line it is sure of", () => {
-    /** One sure line on the board, with the model's label lying on it. */
     const mendedBy = (said: string, text: string, doubts: number[]) => {
         const words = createWords(readingOf([box(50, 100, 150, 20), text, 0.95, doubts]), DRAWING);
         words.sure();
@@ -233,7 +223,6 @@ describe("a letter the reader doubts, in a line it is sure of", () => {
         // A doubted line gives way to the model's label whole.
         const doubted = createWords(readingOf([box(50, 100, 150, 20), "Extermal", 0.8, [5]]), DRAWING);
         expect(doubted.judge(label(110, 205, 250, 24, "External"))).toEqual({ keep: true });
-        // A label elsewhere mends nothing.
         const words = createWords({ ...readingOf([box(50, 100, 150, 20), "Extermal", 0.95, [5]]), unread: [box(50, 200, 150, 20)] }, DRAWING);
         words.sure();
         expect(words.judge(label(110, 400, 250, 24, "External"))).toEqual({ keep: true });

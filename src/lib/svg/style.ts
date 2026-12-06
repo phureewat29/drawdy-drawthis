@@ -1,8 +1,3 @@
-/**
- * The style cascade the drawing needs: presentation attributes and inline
- * `style`, inherited down the tree. Style sheets (`<style>`) are ignored.
- */
-
 import { parseColor, type Rgba } from "./color.ts";
 import { parseNumbers } from "./transform.ts";
 
@@ -26,16 +21,12 @@ export type ComputedStyle = {
     fontSize: number;
     fontWeight: number;
     textAnchor: "start" | "middle" | "end";
-    /** Group and element opacity, multiplied down the tree (not inherited as such). */
+    /** Multiplied down the tree, not inherited as such. */
     opacity: number;
     hidden: boolean;
     markerStart: string | null;
     markerEnd: string | null;
-    /**
-     * What the element and the groups around it say of its line: nothing
-     * (`unset`); a pen's width, caps, joins or dashes but never a colour, not
-     * even "none" (`uncoloured`); or a colour (`set`).
-     */
+    /** `uncoloured`: the element and its groups give a pen's width, caps, joins or dashes but no colour, not even "none". */
     pen: "unset" | "uncoloured" | "set";
 };
 
@@ -60,7 +51,6 @@ export const DEFAULT_STYLE: ComputedStyle = {
     pen: "unset",
 };
 
-/** Inline `style` declarations as a map; they win over attributes. */
 export const parseStyleAttribute = (style: string | undefined): Record<string, string> => {
     const out: Record<string, string> = {};
     for (const part of (style ?? "").split(";")) {
@@ -82,17 +72,14 @@ export type CssRule = {
     id: string | null;
     classes: string[];
     declarations: Record<string, string>;
-    /** CSS specificity, then source order, decide which rule wins. */
+    /** Which rule wins: higher specificity, then later `order`. */
     specificity: number;
     order: number;
 };
 
-/**
- * The rules of a `<style>` sheet. Selectors are matched on their last
- * compound only (`.legend text` applies to every `text`), and pseudo-classes
- * and at-rules are skipped: enough for the sheets a model writes.
- */
-export const parseStylesheet = (css: string, startOrder = 0): CssRule[] => {
+// Selectors match on their last compound only (`.legend text` applies to every `text`), and pseudo-classes
+// and at-rules are skipped: enough for the sheets a model writes.
+export const parseStylesheet = (css: string, startOrder: number): CssRule[] => {
     const rules: CssRule[] = [];
     const text = css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/@[^{]*\{(?:[^{}]*\{[^}]*\})*[^}]*\}/g, "");
     for (const match of text.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
@@ -111,7 +98,6 @@ export const parseStylesheet = (css: string, startOrder = 0): CssRule[] => {
     return rules;
 };
 
-/** The declarations the sheet gives this element, weakest first, strongest last. */
 export const declarationsFor = (
     rules: readonly CssRule[],
     name: string,
@@ -130,13 +116,12 @@ export const declarationsFor = (
     return Object.assign({}, ...matched.map((r) => r.declarations));
 };
 
-/** Whether an element of this style lays down any paint: a fill or a stroke that shows. */
 export const paints = (style: ComputedStyle): boolean =>
     !style.hidden &&
     style.opacity > 0 &&
     ((style.fill.kind !== "none" && style.fillOpacity > 0) || (style.stroke.kind !== "none" && style.strokeOpacity > 0 && style.strokeWidth > 0));
 
-export const parsePaint = (value: string): PaintRef | null => {
+const parsePaint = (value: string): PaintRef | null => {
     const v = value.trim();
     if (v === "none") return { kind: "none" };
     if (v === "currentColor" || v === "currentcolor") return { kind: "current" };
@@ -155,7 +140,6 @@ const unit = (value: string): number | null => {
     return value.trim().endsWith("%") ? n / 100 : n;
 };
 
-/** The properties that shape a line but don't colour it. */
 const PEN_SHAPE = ["stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-dasharray"];
 
 const markerRef = (value: string): string | null | undefined => {
@@ -163,17 +147,14 @@ const markerRef = (value: string): string | null | undefined => {
     return /url\(\s*['"]?#([^'")\s]+)/.exec(value)?.[1];
 };
 
-/**
- * The style of an element whose parent computed to `parent`. `attrs` are the
- * element's own attributes (including `style`).
- */
+/** `attrs` are the element's own, `style` included. */
 export const cascade = (parent: ComputedStyle, attrs: Record<string, string>): ComputedStyle => {
     const declared = { ...attrs, ...parseStyleAttribute(attrs.style) };
     const get = (key: string): string | undefined => {
         const v = declared[key];
         return v === undefined || v.trim() === "inherit" ? undefined : v;
     };
-    const next: ComputedStyle = { ...parent, opacity: parent.opacity, hidden: parent.hidden };
+    const next: ComputedStyle = { ...parent };
 
     const color = get("color");
     if (color) next.color = parseColor(color) ?? parent.color;

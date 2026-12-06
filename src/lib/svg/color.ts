@@ -1,5 +1,3 @@
-/** CSS colour parsing for SVG paint: hex, rgb(), hsl(), named colours. */
-
 export type Rgba = { r: number; g: number; b: number; a: number };
 
 /** CSS Color Module Level 4 named colours, as packed 0xRRGGBB. */
@@ -62,7 +60,7 @@ const hslToRgb = (h: number, s: number, l: number): [number, number, number] => 
     return [tone(hue + 1 / 3) * 255, tone(hue) * 255, tone(hue - 1 / 3) * 255];
 };
 
-/** A colour, or null for anything that isn't one (including "none"). */
+/** Null for anything that isn't a colour, "none" included. */
 export const parseColor = (input: string): Rgba | null => {
     const text = input.trim().toLowerCase();
     if (text === "transparent") return { r: 0, g: 0, b: 0, a: 0 };

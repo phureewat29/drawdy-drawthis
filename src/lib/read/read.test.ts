@@ -1,10 +1,9 @@
 import { describe, expect, it } from "@jest/globals";
 import { lettersOf, spell } from "./letters.ts";
-import { detectorSize, findLines, type LineBox, type Quad, type WritingMap } from "./lines.ts";
+import { detectorSize, findLines, type Quad, type WritingMap } from "./lines.ts";
 import { readingOf } from "./reading.ts";
-import { aspectOf, batchesOf, STRIP, stripOf } from "./strips.ts";
+import { batchesOf, STRIP, stripOf } from "./strips.ts";
 
-/** A map of `width` × `height` where `likely(x, y)` says how likely each pixel is writing, from 0 to 1. */
 const mapOf = (width: number, height: number, likely: (x: number, y: number) => number): WritingMap => ({
     width,
     height,
@@ -13,7 +12,6 @@ const mapOf = (width: number, height: number, likely: (x: number, y: number) => 
 
 const within = (x: number, y: number, [x0, y0, x1, y1]: readonly number[]) => (x >= x0 && x <= x1 && y >= y0 && y <= y1 ? 1 : 0);
 
-/** Applies a strip's transform to a point of the picture. */
 const through = ([a, b, c, d, e, f]: readonly number[], [x, y]: readonly [number, number]) => [a * x + c * y + e, b * x + d * y + f];
 
 describe("the size the detector reads at", () => {
@@ -36,8 +34,7 @@ describe("finding lines of writing", () => {
         const map = mapOf(200, 100, (x, y) => within(x, y, [40, 40, 139, 49]));
         const [line, ...rest] = findLines(map, { width: 400, height: 200 });
         expect(rest).toEqual([]);
-        expect(line.sureness).toBeGreaterThan(0.9);
-        const [topLeft, topRight, bottomRight, bottomLeft] = line.quad;
+        const [topLeft, topRight, bottomRight, bottomLeft] = line;
         // The core is 100 × 10 map pixels; it grows by about 7 a side, then doubles into the picture's pixels.
         expect(topLeft[0]).toBeGreaterThan(55);
         expect(topLeft[0]).toBeLessThan(72);
@@ -58,7 +55,7 @@ describe("finding lines of writing", () => {
         // A band 10 pixels thick that climbs one pixel in four.
         const map = mapOf(200, 120, (x, y) => (x >= 30 && x <= 170 && Math.abs(y - (90 - x / 4)) <= 5 ? 1 : 0));
         const [line] = findLines(map, { width: 200, height: 120 });
-        const [topLeft, topRight] = line.quad;
+        const [topLeft, topRight] = line;
         const lean = Math.atan2(topRight[1] - topLeft[1], topRight[0] - topLeft[0]);
         expect(lean).toBeCloseTo(-Math.atan(1 / 4), 1);
     });
@@ -68,7 +65,7 @@ describe("finding lines of writing", () => {
             Math.max(within(x, y, [170, 22, 280, 31]), within(x, y, [20, 20, 130, 29]), within(x, y, [20, 80, 130, 89]))
         );
         const lines = findLines(map, { width: 300, height: 120 });
-        expect(lines.map((l) => [l.quad[0][0] < 100, l.quad[0][1] < 50])).toEqual([
+        expect(lines.map((l) => [l[0][0] < 100, l[0][1] < 50])).toEqual([
             [true, true],
             [false, true],
             [true, false],
@@ -111,7 +108,6 @@ describe("laying lines out as strips", () => {
             [40, 130],
             [10, 130],
         ];
-        expect(aspectOf(upright)).toBe(4);
         const strip = stripOf(upright, 0)!;
         const [x0, y0] = through(strip.transform, [10, 130]);
         const [x1, y1] = through(strip.transform, [40, 10]);
@@ -148,9 +144,7 @@ describe("spelling a line", () => {
         const { text, sureness, doubts, places } = spell(steps, letters, 10);
         expect(text).toBe("aab 1");
         expect(sureness).toBeCloseTo((0.9 + 0.7 + 0.8 + 1 + 0.6) / 5);
-        // The letters held under nine in ten likely, by their place in the text.
         expect(doubts).toEqual([1, 2, 4]);
-        // Each letter at the middle of the step that first read it.
         expect(places).toEqual([0.15, 0.45, 0.55, 0.75, 0.85]);
     });
 
@@ -165,16 +159,12 @@ describe("spelling a line", () => {
 });
 
 describe("a picture's reading", () => {
-    /** A level box `width` × `height` from its top left corner. */
-    const at = (x: number, y: number, width: number, height: number): LineBox => ({
-        quad: [
-            [x, y],
-            [x + width, y],
-            [x + width, y + height],
-            [x, y + height],
-        ],
-        sureness: 0.9,
-    });
+    const at = (x: number, y: number, width: number, height: number): Quad => [
+        [x, y],
+        [x + width, y],
+        [x + width, y + height],
+        [x, y + height],
+    ];
     const box = (x: number) => at(x, 0, 50, 20);
     /** A spelling whose letters run from one end of its box to the other. */
     const spelt = (text: string, sureness: number, doubts: number[] = []) => ({
@@ -191,7 +181,7 @@ describe("a picture's reading", () => {
         // A line it is unsure of, one it never spelt, a drawn mark, and a letter alone.
         const boxes = [box(0), box(50), box(100), box(150), box(200)];
         const reading = readingOf(picture, boxes, [padded, spelt("x-", 0.41), undefined, spelt("\u2192", 0.95), spelt("Y", 0.98)]);
-        expect(reading).toEqual({ picture, lines: [{ quad: box(0).quad, text: "Step 1", sureness: 0.95, doubts: [] }], unread: boxes.slice(1).map(({ quad }) => quad) });
+        expect(reading).toEqual({ picture, lines: [{ quad: box(0), text: "Step 1", sureness: 0.95, doubts: [] }], unread: boxes.slice(1) });
     });
 
     it("cuts a line's box to its words, where a checkbox, a mark or a gap is boxed with them", () => {
@@ -212,25 +202,22 @@ describe("a picture's reading", () => {
         const reading = readingOf(picture, [at(0, 0, 100, 40), at(200, 0, 40, 120)], [one, { ...one, text: "\u2192 up" }]);
         // The words' own reach is 22 wide; the cut keeps 40, about their middle, and stays in the box.
         expect(reading.lines[0].quad.map(([x]) => x)).toEqual([expect.closeTo(60), expect.closeTo(100), expect.closeTo(100), expect.closeTo(60)]);
-        expect(reading.lines[1].quad).toEqual(at(200, 0, 40, 120).quad);
+        expect(reading.lines[1].quad).toEqual(at(200, 0, 40, 120));
     });
 
     it("joins lines whose boxes overlap along one row into one, read left to right", () => {
         const lines = [at(200, 105, 180, 50), at(40, 110, 190, 40), at(360, 108, 30, 44)];
         const reading = readingOf(picture, lines, ["design", "System", "2"].map(sure));
-        expect(reading.lines).toEqual([{ quad: at(40, 105, 350, 50).quad, text: "System design 2", sureness: expect.closeTo(0.95), doubts: [] }]);
+        expect(reading.lines).toEqual([{ quad: at(40, 105, 350, 50), text: "System design 2", sureness: expect.closeTo(0.95), doubts: [] }]);
     });
 
     it("joins no lines apart, on other rows, of other sizes or slants, or that run up the page", () => {
-        const leaning: LineBox = {
-            quad: [
-                [200, 240],
-                [290, 200],
-                [306, 236],
-                [216, 276],
-            ],
-            sureness: 0.9,
-        };
+        const leaning: Quad = [
+            [200, 240],
+            [290, 200],
+            [306, 236],
+            [216, 276],
+        ];
         const lines = [at(10, 10, 100, 40), at(115, 10, 100, 40), at(10, 40, 100, 40), at(10, 110, 100, 40), at(100, 120, 100, 20), at(100, 230, 100, 40), leaning];
         const reading = readingOf(picture, lines, ["one", "two", "three", "four", "five", "six", "seven"].map(sure));
         expect(reading.lines.map((line) => line.text)).toEqual(["one", "two", "three", "four", "five", "six", "seven"]);
@@ -255,7 +242,7 @@ describe("a picture's reading", () => {
             texts.map((text) => spelt(text, text === "7" ? 0.82 : 0.95))
         );
         expect(reading.lines.map((line) => line.text)).toEqual(["#1", "Fulfil the goal", "2", "Speed"]);
-        expect(reading.lines[0].quad).toEqual(lines[0].quad);
+        expect(reading.lines[0].quad).toEqual(lines[0]);
     });
 
     it("keeps no lone letter beside words the reader doubts: the model's text will stand there, number and all", () => {

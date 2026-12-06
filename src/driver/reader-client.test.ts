@@ -26,7 +26,7 @@ const REQUEST = { image: new Blob(), crop: null, picture: PICTURE };
 /** The recogniser's letters: blank, a, b, c, space. */
 const SETTINGS = ["PostProcess:", "  character_dict:", "  - a", "  - b", "  - c", ""].join("\n");
 
-/** A detector's map of a 992 × 736 input with one line of writing across its middle. */
+/** A detector's map with one line of writing across its middle. */
 const mapWithOneLine = () => {
     const [width, height] = [992, 736];
     const data = new Uint8Array(width * height);
@@ -107,7 +107,6 @@ describe("the driver's word reader", () => {
         reader.stop("run1");
         await expect(read).rejects.toThrow("stopped");
         expect(() => say({ type: "detected", runId: "run1", map: mapWithOneLine() })).not.toThrow();
-        // Stopping a reading that is not owed does nothing.
         expect(() => reader.stop("run9")).not.toThrow();
     });
 });

@@ -1,25 +1,13 @@
 /**
- * Draws SVG files the way Draw This! would, offline: streams each file through
- * the sketcher in random chunks, then renders the original and the drawing
- * side by side as one PNG, and prints stroke counts.
+ * Draws SVG files the way Draw This! would, offline: streams each through the sketcher in random
+ * chunks, renders the original beside the drawing as one PNG, and prints stroke counts.
  *
  * Usage: node scripts/render.ts <out-dir> <file.svg>... [--theme dark|light] [--aspect 1.5] [--photo source.jpg] [--reading reading.json] [--font Handwriting.ttf]
  *
- * `--aspect` is the source picture's width over its height (default 1, or
- * the photo's). The model often draws a wide or tall picture on a square
- * canvas; with the aspect given, the frame takes the picture's shape and
- * the bars are cut, as on the board.
- *
- * `--photo` takes the picture the SVG was drawn from (PNG or JPEG). Pens
- * then take their colours from its ink, sampled exactly as the extension
- * samples it, and the preview shows the photo in place of the SVG.
- *
- * `--reading` takes the photo's words as the word reader read them: the
- * `reading` a drawing keeps as `debug/reading` (see driver/run.ts). The
- * drawing then combines them with the SVG's text, as on the board.
- *
- * `--font` takes Drawdy's handwriting font file, so labels show at the
- * widths they take on the board; without it they use Comic Sans.
+ * --aspect: the source picture's width over its height (default 1, or the photo's). The model often draws a wide or tall picture on a square canvas; the frame takes the picture's shape and the bars are cut, as on the board.
+ * --photo: the PNG or JPEG the SVG was drawn from. Pens take their colours from it as the extension does, and the preview shows it in place of the SVG.
+ * --reading: the `debug/reading` a drawing keeps (see driver/run.ts), combined with the SVG's text as on the board.
+ * --font: Drawdy's handwriting font file, so labels take their board widths; without it they use Comic Sans.
  */
 
 import { Resvg } from "@resvg/resvg-js";
@@ -49,11 +37,7 @@ if (!outDir || files.length === 0) {
 }
 mkdirSync(outDir, { recursive: true });
 
-/**
- * The photo as the driver reads it: at most PHOTO_SIDE on its long side,
- * flattened onto white. Node has no canvas, so resvg decodes it from an
- * SVG that shows just the image.
- */
+/** The photo as the driver reads it. Node has no canvas, so resvg decodes it from an SVG that shows just the image. */
 const loadPhoto = (file: string) => {
     const bytes = readFileSync(file);
     const mime = /\.png$/i.test(file) ? "image/png" : "image/jpeg";
@@ -120,7 +104,7 @@ const streamed = (text: string) => {
     const sketcher = createSketcher({ frame: FRAME, theme: theme === "light" ? "light" : "dark", photo: source?.photo, reading });
     const strokes: Stroke[] = [];
     const labels: Label[] = [];
-    /** Each mended read line's words as they stand, by the line's place in the reading. */
+    /** The latest words of each mended read line, by the line's index in the reading. */
     const mended = new Map<number, string>();
     let seed = 7;
     const rand = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
@@ -134,24 +118,20 @@ const streamed = (text: string) => {
         i += n;
         if (sketcher.rut()) break;
     }
-    // Once the SVG ends, shapes held to see whether a label lands on them are drawn and the read lines left go on, as the driver does.
+    // As the driver does once the SVG ends: held shapes are drawn and the read lines left go on.
     const rest = sketcher.finish();
     strokes.push(...rest.strokes);
     labels.push(...rest.labels);
-    // A mended line shows its new words, as the driver rewrites it on the board.
     const asMended = labels.map((label) => (label.read === undefined ? label : { ...label, text: mended.get(label.read) ?? label.text }));
-    return { strokes, labels: asMended, ms: performance.now() - started, elements: sketcher.elements(), drawing: sketcher.drawing(), rut: sketcher.rut() };
+    return { strokes, labels: asMended, ms: performance.now() - started, rut: sketcher.rut() };
 };
 
 for (const file of files) {
     const text = readFileSync(file, "utf8");
     const panels: string[] = [];
-    const counts: string[] = [];
     if (source) {
-        // The photo it was drawn from, filling the frame as on the board.
         panels.push(`<image x="0" y="0" width="${FRAME.width}" height="${FRAME.height}" href="${source.href}" preserveAspectRatio="none"/>`);
     } else {
-        // The original, fitted into the same frame for comparison.
         const original = Buffer.from(text).toString("base64");
         // With an aspect, a square canvas loses its bars, as on the board.
         const fit = aspect === 1 ? "meet" : "slice";
@@ -160,12 +140,12 @@ for (const file of files) {
     const r = streamed(text);
     const points = r.strokes.reduce((s, st) => s + st.points.length, 0);
     const forms = (["box", "ellipse", "arrow"] as const).map((kind) => `${r.strokes.filter((st) => st.form?.kind === kind).length} ${kind}`).join(" ");
-    counts.push(`${r.strokes.length} strokes (${forms}), ${points} pts, ${r.labels.length} labels, ${r.ms.toFixed(0)} ms${r.rut ? ` (${r.rut.kind.toUpperCase()} at ${r.rut.at})` : ""}`);
+    const counts = `${r.strokes.length} strokes (${forms}), ${points} pts, ${r.labels.length} labels, ${r.ms.toFixed(0)} ms${r.rut ? ` (${r.rut.kind.toUpperCase()} at ${r.rut.at})` : ""}`;
     panels.push(`<g transform="translate(620 0)">${r.strokes.map(strokeSvg).join("")}${r.labels.map(labelSvg).join("")}</g>`);
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${2 * 620 - 20}" height="600"><rect x="620" width="600" height="600" fill="${BOARD}"/>${panels.join("")}</svg>`;
     const name = basename(file, ".svg");
     writeFileSync(join(outDir, `${name}.preview.svg`), svg);
     const png = new Resvg(svg, { fitTo: { mode: "width", value: 2440 }, font: { loadSystemFonts: true, fontFiles: font ? [font] : [] } }).render().asPng();
     writeFileSync(join(outDir, `${name}.png`), png);
-    console.log(`${name}\n  ${counts.join("\n  ")}`);
+    console.log(`${name}\n  ${counts}`);
 }

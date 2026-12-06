@@ -1,11 +1,4 @@
-/**
- * A small, forgiving XML tokenizer for SVG that arrives a few tokens at a
- * time. `feed` returns the events that the new text completes and keeps any
- * unfinished tag, comment or text run for the next call, so a tag is never
- * reported twice or half-read.
- */
-
-/** Tags carry where they sit in all the text fed so far: `at` is their "<", `end` just past their ">". */
+/** `at` is a tag's "<" and `end` just past its ">", in all the text fed so far. */
 export type XmlEvent =
     | { kind: "open"; name: string; attrs: Record<string, string>; selfClosing: boolean; raw: string; at: number; end: number }
     | { kind: "close"; name: string; at: number; end: number }
@@ -13,7 +6,7 @@ export type XmlEvent =
 
 const NAMED_ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 
-export const decodeEntities = (text: string): string =>
+const decodeEntities = (text: string): string =>
     text.includes("&")
         ? text.replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (whole, body: string) => {
               if (body[0] !== "#") return NAMED_ENTITIES[body.toLowerCase()] ?? whole;
@@ -24,7 +17,7 @@ export const decodeEntities = (text: string): string =>
 
 const ATTRIBUTE = /([^\s=/>"']+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+)))?/g;
 
-export const parseAttributes = (source: string): Record<string, string> => {
+const parseAttributes = (source: string): Record<string, string> => {
     const attrs: Record<string, string> = {};
     for (const m of source.matchAll(ATTRIBUTE)) {
         attrs[m[1]] = decodeEntities(m[2] ?? m[3] ?? m[4] ?? "");
@@ -32,13 +25,8 @@ export const parseAttributes = (source: string): Record<string, string> => {
     return attrs;
 };
 
-/**
- * Where the tag starting at `start` (a "<") ends, honouring quoted values;
- * -1 if not yet. Models sometimes write a stray quote (`maskurl(#a)">`), so
- * a quote opens a value only right after `=`, and a value that runs into a
- * `<` (never valid inside one) is taken back: its quote is ignored and the
- * scan resumes after it.
- */
+// Models sometimes write a stray quote (`maskurl(#a)">`), so a quote opens a value only right after `=`,
+// and a value that runs into a `<` (never valid inside one) is taken back: its quote is ignored.
 const tagEnd = (text: string, start: number): number => {
     let quote = "";
     let quoteAt = -1;
@@ -68,7 +56,7 @@ const tagEnd = (text: string, start: number): number => {
     return -1;
 };
 
-export type XmlTokenizer = {
+type XmlTokenizer = {
     feed: (chunk: string) => XmlEvent[];
     /** Text held back because it may still be the start of something. */
     pending: () => string;
@@ -76,7 +64,7 @@ export type XmlTokenizer = {
 
 export const createXmlTokenizer = (): XmlTokenizer => {
     let buffer = "";
-    /** Characters fed before `buffer` starts. */
+    // Characters fed before `buffer` starts.
     let offset = 0;
 
     const feed = (chunk: string): XmlEvent[] => {

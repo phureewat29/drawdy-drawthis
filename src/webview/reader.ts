@@ -2,29 +2,22 @@ import type { DriverToWebview, WebviewConfig, WebviewToDriver } from "../shared/
 import type { Depot, Repo } from "./depot.ts";
 import type { PlainModel, Tensor, Transformers } from "./transformers.ts";
 
-export type ReaderDeps = {
+type ReaderDeps = {
     config: WebviewConfig;
     post: (message: WebviewToDriver) => void;
-    /** Where the models' files and transformers.js come from. */
     depot: Depot;
-    /** Runs jobs one at a time, the picture model's among them. */
     enqueue: (job: () => Promise<unknown>) => void;
 };
 
-export type Reader = {
+type Reader = {
     handle: (message: Extract<DriverToWebview, { type: "detect" | "recognise" }>) => void;
 };
 
 /**
- * The word reader's two models on transformers.js and WebGPU: a detector
- * that marks where a picture's writing is, and a recogniser that names the
- * letters along each line. This end only lays pictures out as the models
- * read them and hands back what they answer; the driver works out the
- * lines and the words (see `lib/read`).
- *
- * Self-contained by design: the driver serializes this function into the
- * webview, so it may only use its parameters, browser globals and what it
- * defines itself.
+ * The word reader's detector, which marks where writing is, and recogniser, which names the letters
+ * along each line. The driver works out the lines and the words from their answers (see `lib/read`).
+ * Self-contained: the driver serializes this function into the webview, so it may use only its
+ * parameters, browser globals and what it defines itself.
  */
 export const createReader = ({ config, post, depot, enqueue }: ReaderDeps): Reader => {
     const { detector: DETECTOR, recogniser: RECOGNISER } = config.reader;
@@ -34,7 +27,6 @@ export const createReader = ({ config, post, depot, enqueue }: ReaderDeps): Read
     const OUTPUT = "fetch_name_0";
     /** The recogniser's settings file, which lists its letters. */
     const SETTINGS = "inference.yml";
-    /** Unused models give their GPU memory back after this long. */
     const IDLE_UNLOAD_MS = 15 * 60 * 1000;
 
     const describe = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -45,7 +37,7 @@ export const createReader = ({ config, post, depot, enqueue }: ReaderDeps): Read
     const open = async (): Promise<Loaded> => {
         const lib = await depot.library();
         const files = [DETECTOR, RECOGNISER].flatMap((repo) => repo.files.map((file) => ({ repo, file })));
-        // The engine's one-time download brings these too; this only fetches what a device still lacks.
+        // The engine's one-time download brings these too; this fetches only what the device lacks.
         await depot.download(files, () => undefined);
         const model = ({ id, revision }: Repo) =>
             lib.PreTrainedModel.from_pretrained(id, {
@@ -97,7 +89,7 @@ export const createReader = ({ config, post, depot, enqueue }: ReaderDeps): Read
         return { ctx, width, height };
     };
 
-    /** The part of the picture that shows, in its own pixels: x, y, width, height. */
+    /** x, y, width and height of the part of the picture that shows, in its own pixels. */
     const shownPart = (image: ImageBitmap, crop: { topLeft: [number, number]; bottomRight: [number, number] } | null) => {
         const [x0, y0] = crop?.topLeft ?? [0, 0];
         const [x1, y1] = crop?.bottomRight ?? [1, 1];
@@ -105,10 +97,9 @@ export const createReader = ({ config, post, depot, enqueue }: ReaderDeps): Read
     };
 
     /**
-     * Writes canvas pixels (RGBA bytes) into `target` as the models read
-     * them: one plane each of blue, green and red, values from -1 to 1.
-     * `width` pixels of each of `rows` rows are taken, starting at row
-     * `top`; a plane is `stride` wide, and `at` is where the first begins.
+     * Writes RGBA canvas pixels into `target` as the models read them: one plane each of blue,
+     * green and red, from -1 to 1. Takes `width` pixels of `rows` rows from row `top`; a plane
+     * is `stride` wide and the first begins at `at`.
      */
     const fillPlanes = (rgba: Uint8ClampedArray, canvasWidth: number, top: number, rows: number, width: number, target: Float32Array, at: number, stride: number) => {
         const plane = rows * stride;
@@ -125,7 +116,6 @@ export const createReader = ({ config, post, depot, enqueue }: ReaderDeps): Read
 
     const run = async (model: PlainModel, input: Tensor): Promise<Tensor> => (await model({ [INPUT]: input }))[OUTPUT];
 
-    /** For developers: how long the reader's steps take, in the console. */
     const timed = async (step: string, job: () => Promise<void>) => {
         const from = performance.now();
         await job();
@@ -158,7 +148,6 @@ export const createReader = ({ config, post, depot, enqueue }: ReaderDeps): Read
             const lines: { letters: number[]; likelihoods: number[] }[] = [];
             for (const batch of batches) {
                 const count = batch.strips.length;
-                // The batch's strips, one under the other.
                 const { ctx } = canvasOf(batch.width, height * count);
                 batch.strips.forEach((strip, k) => {
                     const [a, b, c, d, e, f] = strip.transform;
@@ -196,7 +185,7 @@ export const createReader = ({ config, post, depot, enqueue }: ReaderDeps): Read
         }
     };
 
-    /** Runs a job in turn; if it fails, the driver hears, and the drawing goes on with the picture model's words alone. */
+    /** On failure the driver hears, and the drawing goes on with the picture model's words alone. */
     const attempt = (runId: string, job: () => Promise<void>) =>
         enqueue(async () => {
             clearTimeout(idleTimer);

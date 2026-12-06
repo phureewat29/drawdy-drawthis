@@ -4,7 +4,6 @@ import type { Dash, ShapePrimitive } from "../svg/scene.ts";
 import type { Point } from "./geometry.ts";
 import { underWords } from "./underline.ts";
 
-/** The letters of a heading: 200 wide and 20 tall, level. */
 const LETTERS: Quad = [
     [100, 100],
     [300, 100],

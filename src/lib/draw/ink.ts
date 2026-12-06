@@ -1,7 +1,4 @@
-/**
- * Where a shape puts its ink, on a coarse grid, so a shape drawn again a
- * unit or two off can be told from a new one.
- */
+/** Where a shape puts its ink, on a coarse grid, so a shape drawn again a unit or two off can be told from a new one. */
 
 import type { Polyline } from "../svg/path.ts";
 import type { Rect } from "./geometry.ts";
@@ -9,13 +6,11 @@ import type { Rect } from "./geometry.ts";
 /** The grid ink goes on: square cells `size` wide, counted from the canvas corner at `x`, `y`. */
 export type TraceGrid = { size: number; x: number; y: number };
 
-/** The ink one shape lays down, to compare with another's. */
 export type Trace = {
     box: Rect;
     lines: Polyline[];
-    /** How long its lines are, all told. */
     length: number;
-    /** The cells its lines pass through, worked out when first needed: most shapes are never near another to compare. */
+    /** Worked out when first needed: most shapes are never near another to compare. */
     cells: Set<number> | null;
 };
 
@@ -25,7 +20,7 @@ const COLUMNS = 2 * REACH;
 /** A cell and the eight around it, as steps in cell numbers, nearest first. */
 const AROUND = [0, -1, 1, -COLUMNS, COLUMNS, -COLUMNS - 1, -COLUMNS + 1, COLUMNS - 1, COLUMNS + 1];
 
-/** The trace of a shape drawn as `lines`, or null when it draws nothing or its larger side is outside `sizes`. */
+/** Null when the shape draws nothing or its larger side is outside `sizes`. */
 export const traceOf = (lines: Polyline[], sizes: { smallest: number; largest: number }): Trace | null => {
     let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
     let length = 0;
@@ -49,7 +44,6 @@ const cellsOf = (trace: Trace, grid: TraceGrid): Set<number> => {
     return trace.cells;
 };
 
-/** The cells of `grid` that `lines` pass through. */
 export const inkCells = (lines: readonly Polyline[], grid: TraceGrid): Set<number> => {
     const cells = new Set<number>();
     const mark = (x: number, y: number) => {
@@ -71,7 +65,6 @@ export const inkCells = (lines: readonly Polyline[], grid: TraceGrid): Set<numbe
     return cells;
 };
 
-/** Whether `cell` or one around it is among `cells`. */
 const touches = (cells: Set<number>, cell: number) => {
     for (const step of AROUND) if (cells.has(cell + step)) return true;
     return false;
@@ -84,15 +77,10 @@ const liesOn = (a: Set<number>, b: Set<number>, share: number) => {
     return true;
 };
 
-/** Whether two boxes meet once each is widened by `gap`. */
 const meet = (a: Rect, b: Rect, gap: number) =>
     a.x - gap <= b.x + b.width + gap && b.x - gap <= a.x + a.width + gap && a.y - gap <= b.y + b.height + gap && b.y - gap <= a.y + a.height + gap;
 
-/**
- * Whether `a` and `b` trace the same lines: at least `share` of each lies on
- * the other. A part of a shape is not the shape drawn again, nor is a shape
- * drawn around it; the same box drawn twice a little apart is.
- */
+/** Whether at least `share` of each trace lies on the other: a part of a shape is not the shape again, nor is one around it. */
 export const sameTrace = (a: Trace, b: Trace, share: number, grid: TraceGrid): boolean => {
     // Lines that lie on each other are about as long: twice as long, give or take a cell each way, is never the same.
     const slack = 4 * grid.size;

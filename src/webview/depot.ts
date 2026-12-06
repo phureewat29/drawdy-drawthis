@@ -1,60 +1,45 @@
 import type { DriverToWebview, ModelFile, WebviewConfig, WebviewToDriver } from "../shared/protocol.ts";
 import type { CustomCache, Transformers } from "./transformers.ts";
 
-/** A model's home on Hugging Face, at a fixed revision. */
 export type Repo = { id: string; revision: string };
 
-/** One file of a model. */
 export type RepoFile = { repo: Repo; file: ModelFile };
 
-export type DepotDeps = {
+type DepotDeps = {
     config: WebviewConfig;
     post: (message: WebviewToDriver) => void;
-    /**
-     * `import()` from the generated script: compiled code may not contain
-     * `import()` itself, since compilers rewrite it with helpers that would
-     * not exist in the webview.
-     */
+    /** `import()` from the generated script (see driver/webview-html.ts). */
     importModule: (url: string) => Promise<unknown>;
 };
 
 export type Depot = {
-    /** Takes the driver's answer to a storage request. */
     handle: (message: Extract<DriverToWebview, { type: "store-got" | "store-done" }>) => void;
     /** transformers.js, set up to load the models' files from here. */
     library: () => Promise<Transformers>;
-    /** Downloads those of `wanted` the device lacks, telling `onProgress` the bytes it has of them and their bytes in all. */
+    /** Downloads those of `wanted` the device lacks; `onProgress` gets the bytes it has of them and their total. */
     download: (wanted: readonly RepoFile[], onProgress: (loaded: number, total: number) => void) => Promise<void>;
-    /** A downloaded file, whole, or null if any of it is missing. */
+    /** Null if any piece of the file is missing. */
     read: (wanted: RepoFile) => Promise<Blob | null>;
-    /** Lets go of the pieces kept in memory because storage refused them: the models hold them now. */
+    /** Drops the pieces kept in memory because storage refused them, once the models hold them. */
     release: () => void;
-    /** Deletes every downloaded file, so the device gets its space back. */
     clear: () => Promise<void>;
 };
 
 /**
- * Where the models' files are kept: downloaded once from Hugging Face, in
- * resumable pieces, into Drawdy's storage, and served from there to
- * transformers.js, which is itself fetched once and checked.
- *
- * Self-contained by design: the driver serializes this function into the
- * webview, so it may only use its parameters, browser globals and what it
- * defines itself.
+ * The models' files, downloaded once in resumable pieces into Drawdy's storage and served from
+ * there to transformers.js. Self-contained: the driver serializes this function into the webview,
+ * so it may use only its parameters, browser globals and what it defines itself.
  */
 export const createDepot = ({ config, post, importModule }: DepotDeps): Depot => {
     const { model: MODEL, reader: READER } = config;
-    /** Downloads are stored in pieces this size, so an interrupted one resumes. */
+    /** Stored in pieces this size, so an interrupted download resumes. */
     const CHUNK_BYTES = 64 * 1024 * 1024;
     const PROGRESS_EVERY_MS = 150;
-    /** Attempts per file before a download gives up; each resumes where the last stopped. */
     const DOWNLOAD_ATTEMPTS = 5;
 
     const describe = (err: unknown) => (err instanceof Error ? err.message : String(err));
-    const log = (level: "info" | "warn" | "error", message: string) => post({ type: "log", level, message });
 
-    // Storage lives with the driver: this frame's opaque origin has no
-    // IndexedDB or Cache API of its own.
+    // Storage lives with the driver: this frame's opaque origin has no IndexedDB or Cache API of its own.
     type StoreReply = { value: Record<string, unknown> | null; ok: boolean };
     let storeSeq = 0;
     const storeReplies = new Map<number, (reply: StoreReply) => void>();
@@ -70,11 +55,7 @@ export const createDepot = ({ config, post, importModule }: DepotDeps): Depot =>
     const storeDelete = (key: string) => storeRequest({ type: "store-delete", requestId: storeSeq++, key });
     const blobOf = (value: Record<string, unknown> | null) => (value?.blob instanceof Blob ? value.blob : null);
 
-    /**
-     * Pieces storage refused this session (the permission was denied, or the
-     * disk is full): the models still load from them, they just download
-     * again next session. Dropped once the models are loaded.
-     */
+    /** Pieces storage refused (permission denied, disk full): the models load from these, and download again next session. */
     let sessionChunks = new Map<string, Blob>();
 
     const urlOf = ({ repo, file }: RepoFile) => `https://huggingface.co/${repo.id}/resolve/${encodeURIComponent(repo.revision)}/${file.path}`;
@@ -83,11 +64,11 @@ export const createDepot = ({ config, post, importModule }: DepotDeps): Depot =>
     const chunkKey = (wanted: RepoFile, index: number) => `${fileKey(wanted)}#${index}`;
     const chunkCount = (size: number) => Math.max(1, Math.ceil(size / CHUNK_BYTES));
 
-    type Manifest = { size: number; chunks: number; complete: boolean };
+    type Manifest = { chunks: number; complete: boolean };
     const readManifest = async (wanted: RepoFile): Promise<Manifest | null> => {
         const value = await storeGet(fileKey(wanted));
         if (!value || value.size !== wanted.file.size || typeof value.chunks !== "number") return null;
-        return { size: wanted.file.size, chunks: value.chunks, complete: value.complete === true };
+        return { chunks: value.chunks, complete: value.complete === true };
     };
 
     const read = async (wanted: RepoFile): Promise<Blob | null> => {
@@ -102,11 +83,10 @@ export const createDepot = ({ config, post, importModule }: DepotDeps): Depot =>
         return blob.size === wanted.file.size ? blob : null;
     };
 
-    /**
-     * Streams one file from Hugging Face into pieces in storage. After an
-     * interruption it asks only for the bytes it lacks: a dropped connection
-     * resumes on its own, a few times, before the download fails.
-     */
+    /** Bytes of the current file received since its last stored piece. */
+    let partialBytes = 0;
+
+    /** A dropped connection resumes from the last stored piece, a few times, before the download fails. */
     const downloadFile = async (wanted: RepoFile, onBytes: (n: number) => void) => {
         for (let attempt = 1; ; attempt++) {
             const before = (await readManifest(wanted))?.chunks ?? 0;
@@ -114,17 +94,15 @@ export const createDepot = ({ config, post, importModule }: DepotDeps): Depot =>
                 return await downloadFileOnce(wanted, onBytes);
             } catch (err) {
                 const after = (await readManifest(wanted))?.chunks ?? 0;
-                // Bytes past the last stored piece are fetched again.
                 if (attempt >= DOWNLOAD_ATTEMPTS) throw err;
-                log("warn", `download of ${wanted.file.path} interrupted (${describe(err)}), resuming`);
+                post({ type: "log", level: "warn", message: `download of ${wanted.file.path} interrupted (${describe(err)}), resuming` });
+                // Bytes past the last stored piece are fetched again.
                 onBytes(-Math.max(0, partialBytes));
                 partialBytes = 0;
                 if (after <= before) await new Promise((resolve) => setTimeout(resolve, 1000 * attempt));
             }
         }
     };
-    /** Bytes of the current file received since its last stored piece. */
-    let partialBytes = 0;
 
     const downloadFileOnce = async (wanted: RepoFile, onBytes: (n: number) => void) => {
         const { file } = wanted;
@@ -205,7 +183,7 @@ export const createDepot = ({ config, post, importModule }: DepotDeps): Depot =>
             b.toString(16).padStart(2, "0")
         ).join("");
 
-    /** Caches what transformers.js fetches beyond the pinned files (ONNX Runtime's WebAssembly). */
+    /** Lists what transformers.js fetched beyond the pinned files (ONNX Runtime's WebAssembly), for `clear`. */
     const CACHE_INDEX = "cache-index";
     const cacheKeyFor = (url: string) => `cache/${url}`;
     const rememberCacheKey = async (key: string) => {
@@ -233,10 +211,7 @@ export const createDepot = ({ config, post, importModule }: DepotDeps): Depot =>
         },
     };
 
-    /**
-     * transformers.js comes from jsDelivr (the marketplace allows no npm
-     * imports), must match its pinned SHA-256, and is kept with the models.
-     */
+    /** From jsDelivr, since the marketplace allows no npm imports; pinned by SHA-256 and kept with the models. */
     const fetchLibrary = async (): Promise<Transformers> => {
         const { url, sha256: expected } = config.transformers;
         const key = cacheKeyFor(url);

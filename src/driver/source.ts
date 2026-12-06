@@ -4,14 +4,12 @@ import type { Size } from "../lib/read/lines.ts";
 import type { Crop, SelectionInfo } from "../shared/protocol.ts";
 import type { Ddp } from "./ddp.ts";
 
-/** What Draw This! draws from: pixels, and where they sit on the board. */
 export type Source = {
-    /** The selected elements. */
     ids: string[];
-    /** Their area on the board; the drawing gets the same size. */
+    /** The selection's area on the board; the drawing gets the same size. */
     rect: Rect;
     image: Blob;
-    /** For a cropped image: the part of `image` that shows. */
+    /** The part of `image` that shows, for a cropped image. */
     crop: Crop | null;
 };
 
@@ -27,7 +25,6 @@ const lone = async (ddp: Ddp, ids: string[]) => {
     return drawdyElements[0] ?? null;
 };
 
-/** What is selected, as the panel describes it. */
 export const describeSelection = async (ddp: Ddp): Promise<SelectionInfo> => {
     const ids = await selectedIds(ddp);
     if (ids.length === 0) return { kind: "none" };
@@ -40,10 +37,7 @@ const isCrop = (crop: unknown): crop is Crop => {
     return Array.isArray(c?.topLeft) && Array.isArray(c?.bottomRight);
 };
 
-/**
- * The selection's pixels: a lone image's own source at full resolution (with
- * its crop), or else a snapshot of everything selected, as it looks.
- */
+/** A lone image's own source at full resolution, or else a screenshot of the selection. */
 export const readSource = async (ddp: Ddp): Promise<Source | null> => {
     const ids = await selectedIds(ddp);
     if (ids.length === 0) return null;
@@ -65,15 +59,13 @@ export const readSource = async (ddp: Ddp): Promise<Source | null> => {
     return { ids, rect, image: png, crop: null };
 };
 
-/** The source's pixels, and the size of the part of it that shows, in its own pixels. */
-export type Shown = { photo: Photo; picture: Size };
+/** `picture` is the size of the part that shows, in the source's own pixels, before scaling. */
+type Shown = { photo: Photo; picture: Size };
 
 /**
- * The source's pixels as the model sees them (cropped, flattened onto
- * white), at most PHOTO_SIDE on the long side, for pens to take the photo's
- * colours, with the size they were scaled from. Null where it doesn't
- * decode here (an SVG, no OffscreenCanvas in this runtime): the drawing
- * then keeps the model's colours, and its words are not read apart.
+ * The source as the model sees it (cropped, flattened onto white), at most PHOTO_SIDE on the
+ * long side, for the pens' colours. Null where it doesn't decode here (an SVG, no
+ * OffscreenCanvas): the drawing keeps the model's colours and its words go unread.
  */
 export const readPhoto = async ({ image, crop }: Pick<Source, "image" | "crop">): Promise<Shown | null> => {
     if (typeof createImageBitmap !== "function" || typeof OffscreenCanvas !== "function") return null;

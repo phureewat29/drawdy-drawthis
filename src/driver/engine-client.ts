@@ -3,21 +3,20 @@ import type { Channel } from "./channel.ts";
 import type { Store } from "./store.ts";
 
 export type GenerationHandlers = {
-    /** The model began writing, set up as `info` says. */
     onStarted: (info: GenInfo) => void;
     /** The engine's state changed while this drawing waits on it or runs, such as the model loading. */
     onState: (state: EngineState) => void;
     onText: (text: string, tokens: number) => void;
-    onDone: (result: { tokens: number; ms: number; stopped: boolean }) => void;
+    onDone: (result: { tokens: number; stopped: boolean }) => void;
     onFailed: (message: string) => void;
 };
 
-export type GenerationRequest = {
+type GenerationRequest = {
     image: Blob;
     crop: Crop | null;
     /** SVG the model already wrote, to carry on from. */
     prefix: string;
-    /** Retries running at the place the model got stuck, 0 for a fresh start: each samples more freely. */
+    /** Retries in a row at the place the model got stuck, 0 for a fresh start: each samples more freely. */
     tries: number;
 };
 
@@ -27,18 +26,13 @@ export type EngineClient = {
     prepare: () => Promise<void>;
     generate: (runId: string, request: GenerationRequest, handlers: GenerationHandlers) => Promise<void>;
     stop: (runId: string) => void;
-    /** Deletes the downloaded model from this device. */
     forget: () => Promise<void>;
 };
 
-/**
- * How long the engine may stay silent while it owes a drawing. The first
- * drawing compiles the GPU kernels before its first word, so this is
- * generous; silence this long means the webview hung or crashed.
- */
+/** Generous: the first drawing compiles the GPU kernels before its first word. Longer means the webview hung or crashed. */
 const SILENCE_LIMIT_MS = 240_000;
 
-/** Messages that show the engine itself is alive (the panel's come from the same page). */
+/** Messages that show the engine itself is alive, not just the page it shares with the panel. */
 export const ENGINE_MESSAGES = new Set<WebviewToDriver["type"]>([
     "engine-state",
     "gen-started",
@@ -49,11 +43,7 @@ export const ENGINE_MESSAGES = new Set<WebviewToDriver["type"]>([
     "store-put",
 ]);
 
-/**
- * The driver's handle on the engine running in the webview: starts and
- * stops drawings, routes their text to whoever asked, and answers the
- * engine's storage requests with Drawdy's kv-storage.
- */
+/** The driver's handle on the picture model in the webview; also answers its storage requests with Drawdy's kv-storage. */
 export const createEngineClient = (deps: { channel: Channel; store: Store }): EngineClient => {
     const { channel, store } = deps;
     let state: EngineState = { phase: "idle" };
@@ -101,12 +91,11 @@ export const createEngineClient = (deps: { channel: Channel; store: Store }): En
                 forgetting = null;
                 return;
             case "store-get": {
-                const value = await store.get(message.key).catch(() => null);
+                const value = await store.get(message.key);
                 return channel.post({ type: "store-got", requestId: message.requestId, value });
             }
             case "store-put": {
-                // A failed write (storage denied, disk full) only means a
-                // download next session: the engine keeps that piece in memory.
+                // A failed write (storage denied, disk full) only means a download next session: the engine keeps the piece in memory.
                 const ok = await store.put(message.key, message.value).then(
                     () => true,
                     (err: unknown) => {

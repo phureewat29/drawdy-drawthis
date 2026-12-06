@@ -1,10 +1,7 @@
 /**
- * Watches the model's SVG for the ruts it falls into: writing the same
- * elements over and over, drawing the same spot over and over, scribbling a
- * line of text as one squiggle over and over, one tag without end, or
- * writing on and on with nothing drawn, such as copies of shapes it never
- * made. Each rut says where to cut the SVG so the model can carry on from
- * before it.
+ * Watches the model's SVG for the ruts it falls into: the same elements or the
+ * same spot over and over, a line of text scribbled as one squiggle, one tag
+ * without end, or writing with nothing drawn. Each rut says where to cut.
  */
 
 import { DRAWABLE, NOT_RENDERED } from "../svg/document.ts";
@@ -18,27 +15,19 @@ import { glyphsOf, sameGlyph, type Glyph } from "./glyphs.ts";
 import { inkCells, sameTrace, traceOf, type Trace, type TraceGrid } from "./ink.ts";
 
 export type Rut = {
-    /**
-     * The same elements over and over, the same spot drawn over and over, a
-     * row of one squiggle, one tag without end, or writing with nothing
-     * drawn, such as `<use>` copies of shapes never made.
-     */
     kind: "repeat" | "redraw" | "glyphs" | "runaway" | "stall";
-    /** For all but a runaway or a long stall, the opening tag of the element that showed it. */
+    /** The opening tag of the element that showed it; null for a runaway or a long stall. */
     tag: string | null;
     /** Where to cut the SVG: everything from here on goes. */
     at: number;
-    /** Where the tag the cut falls in starts, for a tag cut short: it is drawn only once `close` ends it. `at` for a cut between tags. */
+    /** For a tag cut short, where it starts: it is drawn only once `close` ends it. Else `at`. */
     from: number;
-    /**
-     * What to write after the cut: the end of a tag cut short, or the closing
-     * tags when the cut falls inside `<defs>`, so the model leaves it and draws.
-     */
+    /** The end of a tag cut short, or the closing tags when the cut falls inside `<defs>`, so the model leaves it and draws. */
     close: string;
 };
 
-export type LoopGuard = {
-    /** Feeds model output; returns the rut once there is one, and the same rut from then on. */
+type LoopGuard = {
+    /** Returns the rut once there is one, and the same rut from then on. */
     feed: (chunk: string) => Rut | null;
     rut: () => Rut | null;
 };
@@ -46,86 +35,46 @@ export type LoopGuard = {
 /** Elements remembered, and how many copies of one among them make a loop. Real pictures have up to 6. */
 const REPEAT_WINDOW = 60;
 const REPEAT_LIMIT = 8;
-/**
- * Characters of copies written back to back that make a loop, however many
- * elements it takes to come round. Real pictures stay under about 1,000: a
- * block of words written twice.
- */
+/** Characters of copies written back to back that make a loop. Real pictures stay under about 1,000: a block of words written twice. */
 const COPY_RUN = 2000;
 /**
- * Characters written with nothing drawn, counted from the last element drawn
- * or the end of `<defs>`. Photos of notes and plans stay under about 2,500,
- * but a picture's `<defs>` can run to 13,000 with a set of glyphs or dozens
- * of gradients. So this only backs up the copies, which catch a model stuck
- * in `<defs>` far sooner.
+ * Characters written with nothing drawn. Notes and plans stay under about
+ * 2,500, but a picture's `<defs>` can run to 13,000 with glyphs or gradients,
+ * so this only backs up the copies, which catch a model stuck there sooner.
  */
 const STALL = 16000;
-/**
- * Characters one tag may run to before it counts as a loop inside it, such
- * as one curve written over and over in a single path. Real tags stay under
- * about 1,500, which is as much of a longer one as is kept.
- */
+/** Characters one tag may run to before it counts as a loop inside it. Real tags stay under about 1,500, which is as much of a longer one as is kept. */
 const RUNAWAY_TAG = 3000;
 const REAL_TAG = 1500;
 /**
- * A tag's line is watched from `from` characters on, as the model may be
- * going over it again and again: each `step` characters written after that
- * must take its ink onto at least `cells` new cells of the ink grid (four
- * cells: eight units of new line on a 1024 canvas), or it is a runaway too.
- * Real long tags, such as a row of handwriting or a dotted line written as
- * one path, take 24 or more new cells in every 500 characters.
+ * From `from` characters on, each `step` characters of a tag must add `cells`
+ * new ink cells (eight units of line on a 1024 canvas), or it is a runaway.
+ * Real long tags, such as a row of handwriting, add 24 or more per 500.
  */
 const RETRACE = { from: 1000, step: 500, cells: 4 } as const;
 /** The canvas size the model usually draws on; numbers one unit apart on it count as the same. */
 const USUAL_CANVAS = 1024;
-/**
- * Drawn elements looked at for redraws, and how many of them on one spot
- * make a loop: the newest and five of the eleven before it. Real pictures
- * have up to 3, such as a brush stroke laid in three tones.
- */
+/** Drawn elements looked at for redraws, and how many on one spot make a loop. Real pictures have up to 3, such as a brush stroke laid in three tones. */
 const SPOT_WINDOW = 12;
 const SPOT_LIMIT = 6;
 /** How much of each other's ink two shapes must lie on for one to be the other drawn again. */
 const SPOT_SHARE = 0.8;
-/**
- * Ink goes on a grid of cells this many units wide on a 1024 canvas. Ink
- * within a cell of other ink is on it, which forgives a unit or two of jitter.
- */
+/** Ink grid cell size on a 1024 canvas: ink within a cell of other ink is on it, forgiving a unit or two of jitter. */
 const INK_CELL = 2;
-/**
- * The sizes of shape looked at for redraws: from 8 units across on a 1024
- * canvas, as smaller marks such as dots can't be told apart on the grid, up
- * to a third of the canvas, as backgrounds and paper are often laid in
- * several coats.
- */
+/** Shapes looked at for redraws: from 8 units on a 1024 canvas (smaller dots look alike on the grid) to a third of it (paper is often laid in coats). */
 const SPOT_SMALLEST = 8;
 const SPOT_LARGEST = 1 / 3;
-/**
- * How many copies of one squiggle along a line make a row of them written
- * for words, among the strokes that could be letters lately. Real pictures
- * have up to 2: rows of stars, boxes and bumps are closed or carry on one
- * line, so they aren't letters.
- */
+/** Copies of one squiggle along a line, among the last ROW_WINDOW possible letters, that make a row written for words. Real pictures have up to 2. */
 const ROW_LIMIT = 6;
 const ROW_WINDOW = 40;
-/** Elements drawn lately kept to find where a row starts. */
 const SHAPES_KEPT = 120;
-/**
- * Letters are 5 to 48 units across on a 1024 canvas, and copies of one sit
- * at most this many letter widths apart, middle to middle, half of them or
- * more: packed like letters, with others between.
- */
+/** Letters are 5 to 48 units across on a 1024 canvas, and copies of one sit at most ROW_PITCH letter widths apart, middle to middle, at the median. */
 const LETTER_SMALLEST = 5;
 const LETTER_LARGEST = 48;
 const ROW_PITCH = 2.5;
-/** How far, in units, each point of a copy may stray from the first, as the model's copies wander a unit or so. */
+/** Units each point of a copy may stray from the first, as the model's copies wander a unit or so. */
 const LETTER_SLACK = 1.5;
-/**
- * How many `<use>` copies of shapes never made, among the elements drawn
- * lately, make a stall. Each draws nothing: the model is writing from a set
- * of shapes it only imagines, such as a font of letters. Real pictures have
- * up to 1.
- */
+/** `<use>`s of shapes never made, among the elements drawn lately, that make a stall: the model writes from a font it only imagines. Real pictures have up to 1. */
 const LOST_LIMIT = 4;
 
 /** Attributes that only name an element: copies that differ only in these are still copies. */
@@ -133,7 +82,6 @@ const NAMES = new Set(["id", "xml:id", "class", "name", "data-name", "inkscape:l
 /** Elements whose children are parts of them, counted with them rather than alone. */
 const COMPOUND = new Set(["text", "tspan", "textPath", "linearGradient", "radialGradient", "filter"]);
 const TEXTUAL = new Set(["text", "tspan", "textPath"]);
-/** The attribute that holds a shape's line in a tag still being written, and its value so far. */
 const LINE_SO_FAR = /\s(d|points)\s*=\s*"([^"]*)/;
 /** References and colours stay as written; other numbers come out, to compare with a little slack. */
 const TOKEN = /(#[\w.:-]+|url\([^)]*\))|-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi;
@@ -157,7 +105,6 @@ type Frame = {
     /** The same for its whole markup, children and text included. */
     markup: string;
     markupNumbers: number[];
-    /** Once finished: what it is compared by, context and markup together. */
     key: string;
     numbers: number[];
     /** For a container never drawn: where its last finished child ends, where its first child that copies an earlier element starts, and its children so far. */
@@ -193,13 +140,10 @@ const closing = (open: Frame | null) => {
 const stemOf = (id: string | undefined) => id?.replace(/[-_.]?\d+$/, "");
 
 /**
- * Where the set of shapes that `cut` belongs to starts, in a container
- * never drawn: the run of its children named alike but for a number, up
- * to the one `cut` is or is in. Stuck in `<defs>`, the model is making up
- * such a set, a font of blocks named `number-1` to `number-21`, to stamp
- * in place of writing later: six live drawings of one whiteboard stamped
- * the ones a cut left 4 to 162 times, and none was a shape the photo has.
- * So the whole set goes. Elsewhere, or with no name, `cut` itself.
+ * Where the run of children named alike but for a number that `cut` is in
+ * starts, in a container never drawn. Stuck in `<defs>`, the model makes up
+ * such a set to stamp later: six live drawings of one whiteboard stamped what
+ * a cut left 4 to 162 times, none a shape the photo has. So the whole set goes.
  */
 const setStart = (cut: Frame): Frame => {
     let top = cut;
@@ -218,12 +162,7 @@ const lift = (copy: Frame, after: number) => {
     return top;
 };
 
-/**
- * Where to pick up after a loop of `copies` (in the order written): just
- * before the second copy in the run at the end, so one copy stays and
- * everything after it goes. The run is the copies spaced about as closely
- * as the last two; earlier copies are the picture's own.
- */
+/** Just before the second copy in the closely spaced run at the end, so one stays; earlier copies are the picture's own. */
 const loopCut = (copies: Frame[]): Frame => {
     const at = copies.map((c) => c.at);
     const period = at[at.length - 1] - at[at.length - 2];
@@ -241,17 +180,13 @@ const ownMatrix = (name: string, attrs: Record<string, string>): Matrix => {
     return multiply(own, box && width > 0 && height > 0 ? fitViewBox(box, { x, y, width, height }) : translate(x, y));
 };
 
-/** The `id` a `<use>` copies in this SVG, or null when it names none or copies from another file. */
+/** Null when a `<use>` names no `id` or copies from another file. */
 const hrefOf = (attrs: Record<string, string>) => {
     const href = attrs.href ?? attrs["xlink:href"];
     return href?.startsWith("#") ? href.slice(1) : null;
 };
 
-/**
- * The SVG to carry on from after `rut`, in two parts: what of it was drawn
- * already, cut back and out of any `<defs>` it was stuck in; then the rest,
- * a tag cut short and ended, yet to be drawn.
- */
+/** The SVG to carry on from: what was drawn, cut back and out of any `<defs>`, then a tag cut short and ended, yet to be drawn. */
 export const resume = (svg: string, rut: Rut): { drawn: string; rest: string } => {
     if (rut.from < rut.at) return { drawn: svg.slice(0, rut.from), rest: svg.slice(rut.from, rut.at) + rut.close };
     return { drawn: rut.close ? svg.slice(0, rut.at).trimEnd() + rut.close : svg.slice(0, rut.at), rest: "" };
@@ -259,17 +194,16 @@ export const resume = (svg: string, rut: Rut): { drawn: string; rest: string } =
 
 const PATH_STEP = /[MLHVCSQTAZ][^MLHVCSQTAZ]*$/i;
 const NUMBER = /-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi;
-/** How many numbers one step of each path command takes. */
 const STEP_NUMBERS: Record<string, number> = { M: 2, L: 2, T: 2, H: 1, V: 1, S: 4, Q: 4, C: 6, A: 7, Z: 0 };
 
-/** Where the last whole step ends in `numbers`, each step `takes` of them; 0 if there is none. The last number may be cut off, so it never counts. */
+/** Where the last whole step of `takes` numbers ends, or 0. The last number may be cut off, so it never counts. */
 const wholeSteps = (numbers: string, takes: number): number => {
     const whole = [...numbers.matchAll(NUMBER)].slice(0, -1);
     const last = whole[whole.length - (whole.length % takes) - 1];
     return last ? last.index + last[0].length : 0;
 };
 
-/** Where the last whole step ends in `d`, a path's line cut off anywhere: in its last command if that draws one, or else before it. */
+/** Where the last whole step ends in `d`, cut off anywhere: in its last command if that draws one, or else before it. */
 const wholePath = (d: string): number => {
     const at = d.search(PATH_STEP);
     if (at < 0) return 0;
@@ -283,11 +217,9 @@ const wholePath = (d: string): number => {
 };
 
 /**
- * A shape's tag still being written, cut to end on a whole step of its line
- * within its first `limit` characters. Null if `tag` is no such tag, or
- * what is left has no second point to draw a line to. The model writes many
- * lines with one M and a row of points after it, so a cut before the last
- * command would leave nothing of those.
+ * A shape's tag cut to end on a whole step of its line within `limit`
+ * characters, inside the last command, as the model writes many lines as one
+ * M and a row of points. Null for any other tag, or with no line left.
  */
 const cutShort = (tag: string, limit: number): string | null => {
     const name = /^<\s*([\w:-]+)/.exec(tag)?.[1];
@@ -300,20 +232,18 @@ const cutShort = (tag: string, limit: number): string | null => {
 };
 
 /**
- * How often a stuck model is set back on track before the drawing stops:
- * `tries` times running at one place, and `cuts` times in all (assumed
- * enough, not measured). A cut less than `past` characters on from the last
- * is at the same place: of the four gaps seen between cuts, one was 94
- * characters and the rest 6,000 or more.
+ * `tries` running at one place and `cuts` in all are assumed, not measured. A
+ * cut under `past` characters on from the last is at the same place: of four
+ * gaps seen between cuts, one was 94 characters and the rest 6,000 or more.
  */
 export const RETRY = { tries: 2, past: 1000, cuts: 6 } as const;
 
-/** The cuts made so far: how many, how many of them running at one place, and where the last one fell. */
+/** `tries` counts the cuts running at one place, and `at` is where the last fell. */
 export type Retries = { cuts: number; tries: number; at: number };
 
 export const NO_RETRIES: Retries = { cuts: 0, tries: 0, at: 0 };
 
-/** The retries with one more, after a cut at `at`: null when the model has had its tries. */
+/** Null when the model has had its tries. */
 export const retryAfter = (retries: Retries, at: number): Retries | null => {
     const moved = retries.cuts > 0 && at - retries.at >= RETRY.past;
     const next = { cuts: retries.cuts + 1, tries: moved ? 1 : retries.tries + 1, at };
@@ -321,11 +251,9 @@ export const retryAfter = (retries: Retries, at: number): Retries | null => {
 };
 
 /**
- * Two elements are copies when they match once names such as `id` are
- * dropped and numbers a hair apart (a unit on a 1024 canvas) count as the
- * same, inside matching opening tags. So a list's checkboxes, a table's rows
- * and one symbol used in many places are not copies, but `note2`, `note3`
- * and so on with one shape are.
+ * Copies match once names are dropped and numbers a hair apart count as the
+ * same, inside matching opening tags: so a table's rows are not copies, but
+ * `note2`, `note3` with one shape are.
  */
 export const createLoopGuard = (): LoopGuard => {
     const tokenizer = createXmlTokenizer();
@@ -336,37 +264,23 @@ export const createLoopGuard = (): LoopGuard => {
     let spotSizes = { smallest: SPOT_SMALLEST, largest: USUAL_CANVAS * SPOT_LARGEST };
     let fed = 0;
     let rut: Rut | null = null;
-    /** Elements finished lately, oldest first, and the same filed by key. */
     const recent: Frame[] = [];
     const byKey = new Map<string, Frame[]>();
     /** The earliest element in the run of copies written back to back, while the last one was a copy. */
     let runFrom: Frame | null = null;
-    /** Where the stall clock starts: the end of the last element drawn, or of `<defs>`. */
+    /** The end of the last element drawn, or of `<defs>`. */
     let stallFrom = 0;
-    /**
-     * The elements drawn just before, oldest first, with the trace of their
-     * ink when it is a shape's that can be compared, and whether it is a
-     * shape that paints nothing.
-     */
     const drawn: { frame: Frame; trace: Trace | null; bare: boolean }[] = [];
-    /** Strokes that could be letters lately, oldest first, each with the element it is in. */
     const letters: { frame: Frame; glyph: Glyph }[] = [];
-    /**
-     * Elements drawn lately, oldest first, with the box around a shape's
-     * lines and whether each of its strokes is no bigger than a letter:
-     * where a row of squiggles is cut back to.
-     */
+    /** Elements drawn lately, with the box around a shape's lines and whether its strokes are no bigger than letters: where a row of squiggles is cut back to. */
     const shapes: { frame: Frame; box: Rect | null; small: boolean }[] = [];
     /** Where the last stroke drawn ended. */
     const pen: { at: Point | null } = { at: null };
-    /** Every `id` in the SVG so far, known from its element's opening tag, as in the drawing. */
+    /** Every `id` so far, known from its element's opening tag, as in the drawing. */
     const named = new Set<string>();
-    /** `<use>` copies of shapes never made among the elements drawn lately, oldest first. */
     const lost: Frame[] = [];
     let letterSizes = { smallest: LETTER_SMALLEST, largest: LETTER_LARGEST };
-    /** Each element's style, as the drawing reads it, worked out when a shape first asks. */
     const styles = new WeakMap<Frame, ComputedStyle>();
-    /** Whether the SVG has a `<style>` sheet, which may paint what its attributes leave bare. */
     let styled = false;
 
     const styleOf = (f: Frame): ComputedStyle => {
@@ -392,7 +306,6 @@ export const createLoopGuard = (): LoopGuard => {
         return { kind, tag: last.raw, at: from.at, from: from.at, close: closing(from.parent) };
     };
 
-    /** Counts a finished element against those before it; a rut if that makes a loop. */
     const count = (f: Frame): Rut | null => {
         f.key = f.context + f.markup;
         f.numbers = [...f.contextNumbers, ...f.markupNumbers];
@@ -410,13 +323,9 @@ export const createLoopGuard = (): LoopGuard => {
     };
 
     /**
-     * Compares a drawn element with those drawn just before it; a rut once
-     * it and enough of them trace the same lines. A shape that paints
-     * nothing (`bare`) counts only with others that paint nothing: the model
-     * may write a line again as a fill its group leaves bare, as SVGs that
-     * draw fill and stroke apart do, then move on, while one that writes
-     * only bare copies is stuck all the same. The cut keeps the first of
-     * them and goes before the second.
+     * A shape that paints nothing counts only with others that paint nothing:
+     * SVGs that draw fill and stroke apart write a line again as a fill its
+     * group leaves bare, then move on.
      */
     const redrawn = (f: Frame, trace: Trace | null, bare: boolean): Rut | null => {
         const same: Frame[] = [];
@@ -429,14 +338,10 @@ export const createLoopGuard = (): LoopGuard => {
     /** Where to cut to go back to just before the element drawn `at` in `shapes`, leaving no empty shell. */
     const before = (at: number) => lift(shapes[at].frame, at > 0 ? shapes[at - 1].frame.end : shapes[at].frame.at);
 
-    /**
-     * Where a row of squiggles that starts at `first` begins: back over the
-     * shapes just before it made of strokes no bigger than letters, on the
-     * same line and to its left, as they are the row's other scribbles.
-     */
+    /** Back over the letter-sized shapes just before `first`, on its line and to its left: the row's other scribbles. */
     const rowStart = (first: Frame, glyph: Glyph): Frame => {
         let at = shapes.findIndex((s) => s.frame === first);
-        // Should the row be older than the shapes kept, the cut goes just before its first copy.
+        // A row older than the shapes kept is cut just before its first copy.
         if (at < 0) return first;
         const size = Math.max(glyph.box.width, glyph.box.height);
         const [top, bottom] = [glyph.y - 2 * size, glyph.y + 2 * size];
@@ -448,12 +353,7 @@ export const createLoopGuard = (): LoopGuard => {
         return before(at);
     };
 
-    /**
-     * Looks at the strokes of a drawn shape that could be letters; a rut once
-     * one of them and enough copies of it before it sit along one line,
-     * packed like letters. The cut goes before the row, with no copy kept,
-     * so the model can write the words as text.
-     */
+    /** A row of one squiggle packed like letters along a line is cut before the row, no copy kept, so the model can write the words as text. */
     const scribbled = (f: Frame, glyphs: Glyph[]): Rut | null => {
         for (const glyph of glyphs) {
             const width = Math.max(glyph.box.width, glyph.box.height / 2, hair);
@@ -473,12 +373,7 @@ export const createLoopGuard = (): LoopGuard => {
         return null;
     };
 
-    /**
-     * Counts a `<use>` of a shape never made; a stall once there are enough
-     * of them among the elements drawn lately. The cut goes before the run of
-     * `<use>`s the first of them is in, as they set out one heading or
-     * picture together.
-     */
+    /** The stall's cut goes before the run of `<use>`s the first lost one is in, as they set out one heading or picture together. */
     const missed = (f: Frame): Rut | null => {
         lost.push(f);
         while (lost[0].at < shapes[0].frame.at) lost.shift();
@@ -488,7 +383,6 @@ export const createLoopGuard = (): LoopGuard => {
         return repeat(before(at), f, "stall");
     };
 
-    /** Looks at a drawn element's shape for redraws and rows of squiggles, and a `<use>` for a copy of nothing. */
     const looked = (f: Frame): Rut | null => {
         const lines = SHAPE_ELEMENTS.has(f.name) ? flatten(transformSubpaths(outlineOf(f.name, f.attrs), f.matrix), hair) : [];
         // A style sheet may paint what the attributes leave bare, so with one every shape counts as painted.
@@ -501,7 +395,7 @@ export const createLoopGuard = (): LoopGuard => {
         shapes.push({ frame: f, box: trace?.box ?? boundsOf(lines.flatMap((l) => l.points)), small });
         if (shapes.length > SHAPES_KEPT) shapes.shift();
         const found = redrawn(f, trace, bare) ?? scribbled(f, glyphsOf(lines, hair, letterSizes, pen));
-        // A `<use>` draws only what its `id` names, and so nothing when that is no element in the SVG.
+        // A `<use>` of an `id` no element has draws nothing.
         const id = f.name === "use" ? hrefOf(f.attrs) : null;
         return found ?? (id !== null && !named.has(id) ? missed(f) : null);
     };
@@ -513,7 +407,7 @@ export const createLoopGuard = (): LoopGuard => {
         if (!parent) return null;
         if (parent.hidden) parent.lastChild = end;
         else if (DRAWABLE.has(f.name) || f.name === "defs") stallFrom = end;
-        // Children go into their parent's markup; the root and <defs> are never compared.
+        // The root and <defs> are never compared, so they gather no markup.
         if (parent !== root && parent.name !== "defs") {
             parent.markup += f.markup;
             for (const n of f.markupNumbers) parent.markupNumbers.push(n);
@@ -551,11 +445,7 @@ export const createLoopGuard = (): LoopGuard => {
         };
     };
 
-    /**
-     * The rut a stall leaves. Inside `<defs>` the cut goes before its first
-     * child that copies an earlier one, or else after its last whole child,
-     * and closes it; elsewhere it goes back to just after the last thing drawn.
-     */
+    /** Inside `<defs>` the cut goes before its first child that copies an earlier one, or else after its last whole child, and closes it; elsewhere just after the last thing drawn. */
     const stall = (): Rut => {
         const container = stack.find((f) => f.hidden);
         if (!container) return { kind: "stall", tag: null, at: stallFrom, from: stallFrom, close: "" };
@@ -566,7 +456,6 @@ export const createLoopGuard = (): LoopGuard => {
     /** The tag being written, once watched (see RETRACE): where it starts, how long it was when last looked at, and its ink then. */
     let watched = { at: -1, length: 0, cells: 0 };
 
-    /** The ink grid cells of the line in `tag`, a shape's tag still being written, or null if it is no such tag. */
     const lineSoFar = (tag: string): number | null => {
         const name = /^<\s*([\w:-]+)/.exec(tag)?.[1];
         const [, attribute, value] = LINE_SO_FAR.exec(tag) ?? [];
@@ -577,13 +466,7 @@ export const createLoopGuard = (): LoopGuard => {
         return inkCells(lines, grid).size;
     };
 
-    /**
-     * How long the tag being written, `pending`, was when its ink last
-     * reached somewhere new, once it has gone over its own line for
-     * RETRACE.step characters since: one curve written over and over in one
-     * path, which only the length of a runaway would catch, much later.
-     * Null while its ink still grows.
-     */
+    /** How long `pending` was when its ink last reached somewhere new, once it has gone over its own line for RETRACE.step since; null while its ink grows. */
     const retracedFrom = (pending: string): number | null => {
         const at = fed - pending.length;
         if (watched.at !== at) watched = { at, length: 0, cells: 0 };
@@ -596,11 +479,9 @@ export const createLoopGuard = (): LoopGuard => {
     };
 
     /**
-     * The rut of a tag without end, `pending`, sound for its first `sound`
-     * characters. A shape's tag is cut short there and ended, so the model
-     * carries on after it: set back to before the tag, it writes the same
-     * tag again, as it did three times running at one path of dots. In
-     * `<defs>`, where a shape draws nothing, the tag goes whole.
+     * A shape's tag is cut short at `sound` and ended: set back to before it,
+     * the model wrote the same tag again three times running at one path of
+     * dots. In `<defs>`, where a shape draws nothing, the tag goes whole.
      */
     const runaway = (pending: string, sound: number): Rut => {
         const from = fed - pending.length;

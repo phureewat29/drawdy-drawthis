@@ -9,7 +9,6 @@ export const length = (value: string | undefined, fallback = 0): number => {
     return Number.isFinite(n) ? n : fallback;
 };
 
-/** A full ellipse as four arcs, so it flattens like any curve. */
 const ellipseOutline = (cx: number, cy: number, rx: number, ry: number): Subpath | null => {
     if (!(rx > 0 && ry > 0)) return null;
     const start: Point = [cx + rx, cy];
@@ -71,7 +70,7 @@ const pointsOutline = (text: string | undefined, closed: boolean): Subpath | nul
     return { start: pts[0], segments: pts.slice(1).map((to) => ({ kind: "L" as const, to })), closed };
 };
 
-/** The outline of a shape element in its own user space, or [] when it draws nothing. */
+/** In the element's own user space; [] when it draws nothing. */
 export const outlineOf = (name: string, attrs: Record<string, string>): Subpath[] => {
     const one = (s: Subpath | null) => (s ? [s] : []);
     switch (name) {

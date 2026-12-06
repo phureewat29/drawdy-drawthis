@@ -1,11 +1,8 @@
 /**
- * Lines the model draws through words the reader read. The model's shapes
- * sit a little off the photo's, while the reader's boxes are the
- * handwriting's own, so a heading's underline often comes out through its
- * words; and the model at times draws a row of bars for a list's lines of
- * words. No line belongs on the letters either way: it goes under them,
- * where an underline is. The photo then keeps an underline it shows, and
- * drops bars, which it has nothing under (see `photo.ts`).
+ * The picture model's shapes sit a little off the photo's while the word
+ * reader's boxes are the handwriting's own, so an underline (or a row of bars
+ * for a list) often comes out through the words. Such a line moves under
+ * them, where the photo keeps an underline it shows and drops bars (`photo.ts`).
  */
 
 import type { Quad } from "../read/lines.ts";
@@ -13,20 +10,12 @@ import type { Polyline } from "../svg/path.ts";
 import type { ShapePrimitive } from "../svg/scene.ts";
 import type { Point } from "./geometry.ts";
 
-/**
- * A line runs through a row of letters when its middle lies in their box,
- * it runs along `along` of the box's width or more, and it rises under
- * `level` of its run, on the letters' own slant. It moves to `under` of
- * the letters' height below them: the lower edge of the reader's box. On
- * three whiteboard photos the underlines of ten headings lie from 0.06 to
- * 0.51 of that height below the letters, within the photo check's reach
- * of this.
- */
+/** A moved line goes `under` letter heights below the letters, at the reader's box's lower edge: the underlines of ten headings on three whiteboard photos lie 0.06 to 0.51 below. */
 const THROUGH = { along: 0.5, level: 0.1, under: 0.2 } as const;
 
 const distance = (a: Point, b: Point) => Math.hypot(b[0] - a[0], b[1] - a[1]);
 
-/** Where `p` is in a box of letters: from 0 to 1 along their writing, and from 0 at their top to 1 at their bottom. */
+/** Where `p` is in a box of letters: 0 to 1 along their writing, and 0 at their top to 1 at their bottom. */
 const placeIn = ([a, b, , d]: Quad, p: Point): { along: number; down: number } => {
     const [ux, uy, vx, vy] = [b[0] - a[0], b[1] - a[1], d[0] - a[0], d[1] - a[1]];
     const [px, py] = [p[0] - a[0], p[1] - a[1]];
@@ -34,7 +23,7 @@ const placeIn = ([a, b, , d]: Quad, p: Point): { along: number; down: number } =
     return { along: (px * vy - py * vx) / area, down: (ux * py - uy * px) / area };
 };
 
-/** How far down `letters` a line runs through them (see THROUGH); null if it doesn't. */
+/** How far down `letters` a line runs through them; null if it doesn't. */
 const depthIn = (line: Polyline, letters: Quad): number | null => {
     if (line.closed || line.points.length < 2) return null;
     const places = line.points.map((p) => placeIn(letters, p));
@@ -47,7 +36,6 @@ const depthIn = (line: Polyline, letters: Quad): number | null => {
     return through && level ? depth : null;
 };
 
-/** A line as it is, or under the first of `letters` it runs through. */
 const under = (line: Polyline, letters: readonly Quad[]): Polyline => {
     for (const quad of letters) {
         const depth = depthIn(line, quad);
@@ -59,12 +47,7 @@ const under = (line: Polyline, letters: readonly Quad[]): Polyline => {
     return line;
 };
 
-/**
- * The shape with each line that runs through one of `letters` moved under
- * it; the same shape if none does. `letters` box each read line's letters,
- * from the top left of its writing round by the top right. An open line
- * moves whatever fill SVG gives it: it encloses next to nothing.
- */
+/** `letters` run clockwise from the writing's top left. An open line moves whatever fill SVG gives it: it encloses next to nothing. */
 export const underWords = (shape: ShapePrimitive, letters: readonly Quad[]): ShapePrimitive => {
     if (!shape.stroke) return shape;
     const outline = shape.outline.map((line) => under(line, letters));

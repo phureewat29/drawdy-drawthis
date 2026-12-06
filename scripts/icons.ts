@@ -1,17 +1,8 @@
 /**
- * Generates two files:
- *
- * - src/shared/icons.ts, the few Lucide icons Draw This! uses as inline SVG
- *   strings (Drawdy's marketplace build allows no npm imports, so they are
- *   copied in rather than imported);
- * - src/shared/app-icon.ts, the app icon for the board button and the panel:
- *   a small copy of assets/icon.png wrapped in SVG, which is what Drawdy's
- *   action button takes.
- *
- * assets/icon.png is the source artwork (256 px, rounded corners, under the
- * marketplace's 256 KB limit). Replace it, then run this script.
- *
- * Usage: node scripts/icons.ts
+ * Writes src/shared/icons.ts, Lucide icons copied in as SVG strings since the marketplace build
+ * allows no npm imports, and src/shared/app-icon.ts, a small copy of assets/icon.png wrapped in
+ * SVG, which is what Drawdy's action button takes. Rerun after replacing assets/icon.png
+ * (256 px, under the marketplace's 256 KB limit).
  */
 
 import { Resvg } from "@resvg/resvg-js";
@@ -52,8 +43,6 @@ writeFileSync(
 export const ICONS = {
 ${entries.join("\n")}
 } as const;
-
-export type IconName = keyof typeof ICONS;
 `
 );
 console.log(`wrote ${Object.keys(ICONS).length} icons from lucide-static ${version}`);

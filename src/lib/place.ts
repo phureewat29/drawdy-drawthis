@@ -1,5 +1,3 @@
-/** Where a new drawing goes: beside its picture, clear of everything else. */
-
 export type Rect = { x: number; y: number; width: number; height: number };
 
 const overlaps = (a: Rect, b: Rect) =>
@@ -12,14 +10,9 @@ const inflate = (r: Rect, by: number): Rect => ({
     height: r.height + 2 * by,
 });
 
-/** Room between a picture and its drawing, scaled to the picture. */
 export const gapFor = (source: Rect): number => Math.max(40, Math.round(Math.max(source.width, source.height) * 0.08));
 
-/**
- * The first spot right of `source`, top-aligned with it, where a rect the
- * size of `source` covers none of `obstacles` (with `gap` to spare). Each
- * blocked try moves past what blocked it.
- */
+/** The first spot right of `source` and top-aligned with it where a copy of `source` keeps clear of `obstacles`. */
 export const placeBeside = (source: Rect, obstacles: readonly Rect[], gap = gapFor(source)): Rect => {
     let spot: Rect = { x: source.x + source.width + gap, y: source.y, width: source.width, height: source.height };
     for (let tries = 0; tries < 100; tries++) {

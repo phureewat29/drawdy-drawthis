@@ -3,12 +3,9 @@ import { MODEL } from "../shared/protocol.ts";
 import type { Ddp } from "./ddp.ts";
 
 /**
- * Drawdy's kv-storage: IndexedDB on Drawdy's origin, so the model survives
- * reloads, which nothing inside the webview's sandbox can do. Payloads
- * travel by structured clone, so Blobs go in and come back as Blobs.
- *
- * If the user denies `storage`, every read misses and the model downloads
- * again each session; nothing else changes.
+ * Drawdy's kv-storage: IndexedDB on Drawdy's origin, which the webview's sandbox
+ * lacks. Payloads travel by structured clone, so Blobs come back as Blobs.
+ * With `storage` denied, every read misses and the model downloads each session.
  */
 export type Store = {
     get: (key: string) => Promise<Record<string, unknown> | null>;
@@ -29,13 +26,9 @@ export const kvStore = (ddp: Ddp): Store => ({
 const SETUP_KEY = "setup";
 const setupRecord = g.object({ revision: g.string });
 
-/**
- * Remembers on this device that the user agreed to the one-time download,
- * so later sessions load the model without asking. A new model revision
- * asks again: it is a new download.
- */
+/** Whether this device agreed to the one-time download; a new model revision asks again. */
 export const setupFlag = (store: Store) => ({
-    isDone: async () => g.parse(setupRecord, await store.get(SETUP_KEY).catch(() => null))?.revision === MODEL.revision,
+    isDone: async () => g.parse(setupRecord, await store.get(SETUP_KEY))?.revision === MODEL.revision,
     markDone: () => store.put(SETUP_KEY, { revision: MODEL.revision }).catch(() => undefined),
     clear: () => store.delete(SETUP_KEY),
 });

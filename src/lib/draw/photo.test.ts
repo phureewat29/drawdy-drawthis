@@ -8,10 +8,9 @@ import { createSketcher } from "./sketcher.ts";
 
 const bytes = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 const hexOf = (rgb: number[]) => `#${rgb.map((c) => Math.round(c).toString(16).padStart(2, "0")).join("")}`;
-/** `t` of the way from colour `a` to colour `b`, as a marker blends into the board at its edge. */
 const mix = (a: string, b: string, t: number) => hexOf(bytes(a).map((c, k) => c + (bytes(b)[k] - c) * t));
 
-/** `n` pixels of `hex` as linear sRGB triples, each channel off by up to `noise` bytes in a fixed pattern, like grain. */
+/** `n` pixels of `hex` as linear sRGB triples, with a fixed grain of up to `noise` bytes. */
 const pixels = (hex: string, n: number, noise = 4): number[] =>
     Array.from({ length: n }, (_, i) =>
         bytes(hex).map((c, k) => toLinear(Math.min(255, Math.max(0, c + ((i * 7 + k * 3) % (2 * noise + 1)) - noise))))
@@ -30,7 +29,7 @@ const chroma = (color: string) => {
 };
 const paint = (color: string) => ({ color, alpha: 1 });
 
-/** A dim, bluish whiteboard and a dim, yellowish one, as phone photos show them. */
+// Dim whiteboards as phone photos show them.
 const BLUISH = "#b9c3d1";
 const YELLOWISH = "#c9bf9f";
 
@@ -105,7 +104,6 @@ describe("reading ink from the photo", () => {
     });
 });
 
-/** A `width` × `height` photo of `board`, with ink wherever `at` says. */
 const photoOf = (width: number, height: number, board: string, at: (x: number, y: number) => string | null): Photo => {
     const data = new Uint8ClampedArray(width * height * 4);
     for (let y = 0; y < height; y++) {
@@ -146,7 +144,7 @@ describe("drawing with the photo's colours", () => {
     });
 
     it("keeps a paragraph's lines together where the photo finds ink under one line but not the next", () => {
-        // Dark writing under the first line only, which takes adaptive ink; the next keeps the model's blue.
+        // Dark writing under the first line only.
         const page = photoOf(200, 100, BLUISH, (x, y) => (y >= 32 && y <= 37 && x >= 22 && x <= 96 && x % 4 < 2 ? "#26272b" : null));
         // Lines 0.92 em apart, closer than the board's letters need, each its own text.
         const svg = `<svg viewBox="0 0 200 100"><g font-size="10" fill="#2054b4"><text x="20" y="40">first line of it</text><text x="20" y="49.2">and the next</text></g></svg>`;
@@ -230,7 +228,7 @@ describe("checking the drawing against the photo", () => {
             fillRule: "nonzero",
             stroke: null,
         };
-        // No made-up line runs from one square to the other, so both edges hold the photo's lines.
+        // Ring by ring, no made-up line runs from one square to the other.
         const checked = outlined.check(pair, "#ffffff") as ShapePrimitive;
         expect(checked.fill).toBeNull();
         expect(checked.outline).toHaveLength(2);
@@ -250,7 +248,7 @@ describe("checking the drawing against the photo", () => {
         expect(hatched.check(shown, "#ffffff")).toBe(shown);
         // With no line of its own, a bare room's pattern leaves nothing, not a made-up outline.
         expect(hatched.check(wood(200, false), "#ffffff")).toBeNull();
-        // A line of its own is checked as any other: the photo has no ink along it either.
+        // Its own line is checked as any other.
         expect(hatched.check(wood(200, true), "#ffffff")).toBeNull();
     });
 

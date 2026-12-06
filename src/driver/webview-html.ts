@@ -7,10 +7,7 @@ import { PANEL_CSS, panelBody } from "../webview/markup.ts";
 import { createPanel } from "../webview/panel.ts";
 import { createReader } from "../webview/reader.ts";
 
-/**
- * Makes a script safe to inline in <script>: nothing in it may close the
- * element or open the HTML parser's escaped-script states.
- */
+/** Nothing in an inline script may close the element or open the HTML parser's escaped-script states. */
 const inlineSafe = (js: string): string =>
     js
         .replace(/<\/script/gi, "<\\/script")
@@ -18,15 +15,10 @@ const inlineSafe = (js: string): string =>
         .replace(/<script/gi, "\\x3Cscript");
 
 /**
- * The webview's script: each webview function is serialized on its own and
- * wired together by `webviewMain`. Writing the webview as typed functions
- * (rather than a separate bundle) keeps the extension a single plain build,
- * which is what Drawdy's marketplace pipeline produces.
- *
- * `importModule` is plain text on purpose: compilers rewrite `import()` in
- * compiled code with helpers that would not exist in the webview.
+ * Each webview function is serialized on its own, since the marketplace builds one plain file.
+ * `importModule` is plain text: compilers rewrite `import()` with helpers the webview lacks.
  */
-export const webviewScript = (config: WebviewConfig): string =>
+const webviewScript = (config: WebviewConfig): string =>
     [
         "const importModule = (url) => import(url);",
         `const createDepot = ${createDepot.toString()};`,

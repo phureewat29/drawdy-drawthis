@@ -1,26 +1,23 @@
-import type { DriverModule, DriverSubscriptionEvent } from "@drawdy/driver-protocol";
+import type { ContextMenu, DriverModule, DriverSubscriptionEvent } from "@drawdy/driver-protocol";
 import { debounce, serial } from "../lib/fp.ts";
 import { appIcon } from "../shared/app-icon.ts";
 import { createChannel } from "./channel.ts";
 import { createDdp, explain, protocolError } from "./ddp.ts";
 import { createEngineClient } from "./engine-client.ts";
 import { createReaderClient } from "./reader-client.ts";
-import { MENU } from "./menu.ts";
 import { createRunner } from "./run.ts";
 import { describeSelection } from "./source.ts";
 import { kvStore, setupFlag } from "./store.ts";
 
 const ACTION_BUTTON_ID = "drawthis:open";
-/** The extension's own icon, so the sidebar button matches the extensions list. */
 const ACTION_BUTTON_SVG = appIcon(20);
+const MENU: ContextMenu = { menuId: "drawthis:draw", menuTitle: "Draw This!" };
 
 export type Runtime = {
-    /** Registers the extension's button, menu and subscriptions. */
     start: () => Promise<void>;
     handle: (event: DriverSubscriptionEvent) => Promise<void>;
 };
 
-/** When to retry registering UI the user has not granted yet (see `start`). */
 const REGISTER_RETRIES_MS = [800, 2000, 4000, 8000, 15000];
 
 const UNREADABLE =
@@ -65,8 +62,7 @@ export const createRuntime = (args: Parameters<DriverModule["activate"]>[0]): Ru
         describeSelection(ddp).then((selection) => channel.post({ type: "selection", selection }), unreadable);
     }, 120);
 
-    // The selection subscription starts with the panel, so Drawdy asks for
-    // the scene permission when the user first opens Draw This!, not on load.
+    // Subscribed only when the panel opens, so Drawdy asks for the scene permission then, not on load.
     let watching = false;
     const watchSelection = async () => {
         if (watching) return;
@@ -75,8 +71,6 @@ export const createRuntime = (args: Parameters<DriverModule["activate"]>[0]): Ru
         recountSelection();
     };
 
-    // The model downloads only once the user agrees to it in the panel;
-    // after that, this device remembers, and later sessions load it at once.
     const setup = setupFlag(store);
     let setupDone: boolean | null = null;
 
@@ -97,10 +91,8 @@ export const createRuntime = (args: Parameters<DriverModule["activate"]>[0]): Ru
         }
     };
 
-    // Starting a drawing waits for the one before it to have started, so
-    // two quick clicks can't both pass the "already drawing" check.
+    // Serial, so two quick clicks can't both pass the runner's "already drawing" check.
     const queue = serial();
-    /** Draws the selection beside it. */
     const draw = () =>
         queue(() =>
             safely(async () => {
@@ -120,14 +112,13 @@ export const createRuntime = (args: Parameters<DriverModule["activate"]>[0]): Ru
                 if (setupDone !== null) channel.post({ type: "setup", needed: !setupDone });
                 const run = runner.current();
                 channel.post({ type: "run", run });
-                // A panel that starts again shows the last drawing's feed so far.
+                // A reloaded panel shows the last drawing's feed so far.
                 if (run) channel.post({ type: "feed", runId: run.id, lines: runner.lines() });
                 return recountSelection();
             }
             case "download":
                 return void engine.prepare();
             case "engine-state":
-                // The first time the model is ready, the one-time setup is done.
                 if (message.state.phase !== "ready" || setupDone === true) return;
                 setupDone = true;
                 channel.post({ type: "setup", needed: false });
@@ -152,9 +143,8 @@ export const createRuntime = (args: Parameters<DriverModule["activate"]>[0]): Ru
         }
     });
 
-    // The button and the menu spend the dom permission, which on install is
-    // granted only after activation: retry them until it lands. Nothing here
-    // may reject `activate`, or Drawdy fails the install.
+    // The button and the menu need the dom permission, which on install is granted only after
+    // activation: retry until it lands. Nothing here may reject `activate`, or Drawdy fails the install.
     const registered = { button: false, menu: false };
     const registerUi = async () => {
         registered.button ||= await attempt("panel button", () =>
@@ -179,7 +169,7 @@ export const createRuntime = (args: Parameters<DriverModule["activate"]>[0]): Ru
         );
     };
 
-    // Long actions are not awaited here: events keep flowing while they run.
+    // Long actions are not awaited: events keep flowing while they run.
     const handle = async (event: DriverSubscriptionEvent) => {
         switch (event.type) {
             case "subscription:dom:theme-changed":

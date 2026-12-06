@@ -8,10 +8,8 @@ import { cascade, DEFAULT_STYLE, paints } from "./style.ts";
 import { apply, fitViewBox, IDENTITY, parseTransform } from "./transform.ts";
 import { createXmlTokenizer } from "./xml.ts";
 
-/** The words of a `<text>`, one string per line, at the default font size. */
 const textContent = (node: SvgNode) => textLines(node, () => 16).map((l) => l.text).join(" | ");
 
-/** Feeds `text` one character at a time, collecting every event. */
 const tokenizeByChar = (text: string) => {
     const t = createXmlTokenizer();
     return [...text].flatMap((ch) => t.feed(ch));
@@ -168,7 +166,6 @@ describe("streaming document", () => {
 
     it("keeps only the words of a text the model wrote its tag's attributes into", () => {
         const text = (inner: string) => textContent(createSvgStream().feed(`<svg><text x="0" y="20">${inner}</text></svg>`)[0]);
-        // The tag closed too soon, so its last attributes and their ">" land in the words.
         expect(text(`"Do you want to" textLength="62" lengthAdjust="spacingAndGlyphs">"Do you want"`)).toBe("Do you want");
         // Speech, comparisons, arrows, code written out on purpose and CAD notes stay as written.
         const lookAlikes = [`He said "stop" &gt; go`, `x &gt; y`, `"A &gt; B"`, `&lt;div class="box"&gt;Hi&lt;/div&gt;`, `L="200 mm" &gt; max`, `R="5" TYP.`];
@@ -202,13 +199,11 @@ describe("streaming document", () => {
             { text: "Considerably different in", x: 47, y: 440, fontSize: 15 },
             { text: "scope and detail", x: 49, y: 457, fontSize: 15 },
         ]);
-        // A line moved down an em with dy, back to its x.
         const moved = lines(`<text x="10" y="20">first line<tspan x="10" dy="1.2em">second</tspan></text>`);
         expect(moved.map((l) => [l.text, l.x, l.y])).toEqual([
             ["first line", 10, 20],
             ["second", 10, 38],
         ]);
-        // Raised and lowered text inside each line stays on its line.
         const formulas = lines(
             `<text><tspan x="0" y="20">E = mc<tspan dy="-6" font-size="10">2</tspan></tspan>` +
                 `<tspan x="0" y="40">H<tspan dy="4" font-size="10">2</tspan><tspan dy="-4">O is water</tspan></tspan></text>`
@@ -217,9 +212,7 @@ describe("streaming document", () => {
             ["E = mc²", 20],
             ["H₂O is water", 40],
         ]);
-        // A tspan moved along the same baseline is part of the line.
         expect(lines(`<text x="0" y="20">Total<tspan x="60">12</tspan></text>`).map((l) => l.text)).toEqual(["Total 12"]);
-        // One line keeps the model's OCR text, and the text's textLength.
         expect(lines(`<text x="5" y="9" textLength="40" data-ocr="H₂O">H<tspan>2</tspan>O</text>`)).toEqual([{ text: "H₂O", x: 5, y: 9, fontSize: 15, textLength: 40 }]);
     });
 
@@ -242,7 +235,6 @@ describe("streaming document", () => {
         const text = (inner: string) => textContent(createSvgStream().feed(`<svg><text x="0" y="20">${inner}</text></svg>`)[0]);
         expect(text(`4-&lt;MOD-DIAM&gt;14`)).toBe("4-⌀14");
         expect(text(`&lt;MOD-DIAM&gt; 4.20 &lt;HOLE-DEPTH&gt; 12`)).toBe("⌀ 4.20 ↧ 12");
-        // Other words in angle brackets stay as written.
         expect(text(`&lt;NOTE-A&gt; see sheet 2`)).toBe("<NOTE-A> see sheet 2");
     });
 

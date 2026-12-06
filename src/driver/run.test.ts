@@ -8,14 +8,11 @@ import type { EngineClient, GenerationHandlers } from "./engine-client.ts";
 import type { ReaderClient } from "./reader-client.ts";
 import { createRunner } from "./run.ts";
 
-/** Lets pending promises run. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 /**
- * A runner on a board with one picture selected, where looking for room
- * beside it waits until `release` is called: the photo decodes alongside,
- * so the run stays where it is while a big photo decodes. With `debug`,
- * the extension's storage holds the developer flag, and keeps what is set.
+ * A runner on a board with one picture selected. Looking for room beside it waits for `release`,
+ * which holds the run where a big photo's decode would. With `debug`, storage holds the developer flag.
  */
 const setup = ({ debug = false } = {}) => {
     let release = () => {};
@@ -28,13 +25,12 @@ const setup = ({ debug = false } = {}) => {
         "command:kv-storage:get": () => (debug ? { got: { on: true } } : {}),
         "command:kv-storage:set": ({ key, payload }) => void (stored[key!] = payload!),
     };
-    /** Every command sent to the board, in order. */
     const sent: { type: string; req: Record<string, unknown> }[] = [];
     const call = async (type: string, req: { key?: string; payload?: Record<string, unknown> } = {}) => {
         sent.push({ type, req });
         return (answers[type] ?? (() => ({})))(req);
     };
-    const ddp = { driverId: "a.drawthis", call, tryCall: (type: string) => call(type).catch(() => null) } as unknown as Ddp;
+    const ddp = { call, tryCall: (type: string) => call(type).catch(() => null) } as unknown as Ddp;
     const engine = { generate: jest.fn(async () => {}), stop: jest.fn(), state: () => ({ phase: "idle" }) } as unknown as EngineClient;
     const reader = { read: jest.fn(async () => ({ picture: { width: 400, height: 300 }, lines: [], unread: [] })), stop: jest.fn() } as unknown as ReaderClient;
     const reports: (RunInfo | null)[] = [];
@@ -54,10 +50,7 @@ const setup = ({ debug = false } = {}) => {
     return { runner, engine, reader, reports, notices, feeds, stored, sent, release: () => release() };
 };
 
-/**
- * Gives the runtime what a driver needs to decode a photo, which Node
- * lacks: every photo decodes as 400 × 300 white pixels. Returns the way back.
- */
+/** Stands in for the photo decoding Node lacks: every photo decodes as 400 × 300 white pixels. Returns the undo. */
 const decodingPhotos = () => {
     const context = {
         fillStyle: "",
@@ -105,9 +98,9 @@ describe("the live feed", () => {
     it("sends the panel each step of a drawing, and keeps it for developers with the debug flag", async () => {
         const { runner, engine, reports, feeds, stored, release } = setup({ debug: true });
         jest.mocked(engine.generate).mockImplementation(async (_id: string, _request: unknown, handlers: GenerationHandlers) => {
-            handlers.onStarted({ picture: { width: 400, height: 300 }, scaled: { width: 2048, height: 1536 }, side: 2048, temperature: 0.2, heat: null, promptTokens: 1000 });
+            handlers.onStarted({ picture: { width: 400, height: 300 }, scaled: { width: 2048, height: 1536 }, temperature: 0.2, heat: null, promptTokens: 1000 });
             handlers.onText(`<svg viewBox="0 0 400 300"><path d="M10 10H200" stroke="#000" stroke-width="2"/></svg>`, 30);
-            handlers.onDone({ tokens: 30, ms: 900, stopped: false });
+            handlers.onDone({ tokens: 30, stopped: false });
         });
         const started = runner.start();
         await settle();
@@ -141,9 +134,9 @@ describe("the live feed", () => {
         const runaway = `<path d="M0 0${" L1 1".repeat(700)}`;
         const circles = [0, 1, 2].map((i) => `<circle cx="${250 + i * 40}" cy="150" r="10"/>`).join("");
         jest.mocked(engine.generate).mockImplementation(async (_id: string, request: { prefix: string }, handlers: GenerationHandlers) => {
-            handlers.onStarted({ picture: { width: 400, height: 300 }, scaled: { width: 2048, height: 1536 }, side: 2048, temperature: 0.2, heat: null, promptTokens: 1000 });
+            handlers.onStarted({ picture: { width: 400, height: 300 }, scaled: { width: 2048, height: 1536 }, temperature: 0.2, heat: null, promptTokens: 1000 });
             handlers.onText(request.prefix ? circles + `</g></svg>` : head + letters + runaway, 900);
-            handlers.onDone({ tokens: 900, ms: 900, stopped: true });
+            handlers.onDone({ tokens: 900, stopped: true });
         });
         const started = runner.start();
         await settle();
@@ -158,17 +151,17 @@ describe("the live feed", () => {
 
     it("sets a stuck model back on track at each new place, and stops it the third time running at one", async () => {
         const head = `<svg viewBox="0 0 1024 768"><g fill="none" stroke="#000" stroke-width="2">`;
-        /** Sixty lines of a part of the picture, none like another: over 1,000 characters. */
+        /** Sixty lines, none like another: over 1,000 characters. */
         const part = (n: number) => Array.from({ length: 60 }, (_, i) => `<path d="M${20 + (i % 8) * 100} ${20 + n * 240 + Math.floor(i / 8) * 28}h${30 + i}"/>`).join("");
         const copies = (n: number) => `<path d="M900 ${100 + n * 240}v40"/>`.repeat(12);
-        /** Draws with a model that writes `texts` in turn, one for each time it is asked, and tells how it went. */
+        /** Draws with a model that writes `texts[i]` the i-th time it is asked. */
         const drawn = async (texts: readonly string[]) => {
             const { runner, engine, feeds, release } = setup();
             jest.mocked(engine.generate).mockImplementation(async (_id: string, _request: unknown, handlers: GenerationHandlers) => {
                 const text = texts[jest.mocked(engine.generate).mock.calls.length - 1];
-                handlers.onStarted({ picture: { width: 400, height: 300 }, scaled: { width: 2048, height: 1536 }, side: 2048, temperature: 0.2, heat: null, promptTokens: 1000 });
+                handlers.onStarted({ picture: { width: 400, height: 300 }, scaled: { width: 2048, height: 1536 }, temperature: 0.2, heat: null, promptTokens: 1000 });
                 handlers.onText(text, 900);
-                handlers.onDone({ tokens: 900, ms: 900, stopped: !text.endsWith("</svg>") });
+                handlers.onDone({ tokens: 900, stopped: !text.endsWith("</svg>") });
             });
             const started = runner.start();
             await settle();
@@ -195,9 +188,9 @@ describe("the live feed", () => {
         const copies = `<path d="M20 50V90" stroke="#000" stroke-width="2"/>`.repeat(12);
         jest.mocked(engine.generate).mockImplementation(async (_id: string, request: unknown, handlers: GenerationHandlers) => {
             const again = (request as { prefix: string }).prefix !== "";
-            handlers.onStarted({ picture: { width: 400, height: 300 }, scaled: { width: 2048, height: 1536 }, side: 2048, temperature: 0.2, heat: null, promptTokens: 1000 });
+            handlers.onStarted({ picture: { width: 400, height: 300 }, scaled: { width: 2048, height: 1536 }, temperature: 0.2, heat: null, promptTokens: 1000 });
             handlers.onText(again ? "</svg>" : head + copies, 30);
-            handlers.onDone({ tokens: 30, ms: 900, stopped: !again });
+            handlers.onDone({ tokens: 30, stopped: !again });
         });
         const started = runner.start();
         await settle();
@@ -228,9 +221,9 @@ describe("the live feed", () => {
             const reading: Reading = { picture: { width: 400, height: 300 }, lines: [{ quad, text: "Hello world", sureness: 0.97, doubts: [] }], unread: [] };
             jest.mocked(reader.read).mockImplementation(async () => reading);
             jest.mocked(engine.generate).mockImplementation(async (_id: string, _request: unknown, handlers: GenerationHandlers) => {
-                handlers.onStarted({ picture: { width: 400, height: 300 }, scaled: { width: 2048, height: 1536 }, side: 2048, temperature: 0.2, heat: null, promptTokens: 1000 });
+                handlers.onStarted({ picture: { width: 400, height: 300 }, scaled: { width: 2048, height: 1536 }, temperature: 0.2, heat: null, promptTokens: 1000 });
                 handlers.onText(`<svg viewBox="0 0 400 300"><path d="M10 150H200" stroke="#000" stroke-width="2"/><text x="22" y="40" font-size="20">Helo wrld</text></svg>`, 30);
-                handlers.onDone({ tokens: 30, ms: 900, stopped: false });
+                handlers.onDone({ tokens: 30, stopped: false });
             });
             const started = runner.start();
             await settle();
@@ -238,7 +231,6 @@ describe("the live feed", () => {
             await started;
             while (!stored["debug/feed"]) await settle();
             expect(reader.read).toHaveBeenCalledWith("id0", expect.objectContaining({ crop: null, picture: { width: 400, height: 300 } }));
-            // The words were asked for before the model.
             expect(jest.mocked(reader.read).mock.invocationCallOrder[0]).toBeLessThan(jest.mocked(engine.generate).mock.invocationCallOrder[0]);
             const texts = feeds.map((line) => line.text);
             expect(texts).toEqual(
@@ -271,11 +263,11 @@ describe("the live feed", () => {
             // A line of text scribbled as one squiggle over and over: the read line goes on at the first, and the cut takes the whole row.
             const row = Array.from({ length: 14 }, (_, i) => `<path d="M${560 + i * 10} 400 ${565 + i * 10} 404 ${561 + i * 10} 410 ${557 + i * 10} 406 ${561 + i * 10} 404 ${565 + i * 10} 400"/>`);
             jest.mocked(engine.generate).mockImplementation(async (_id: string, request: { prefix: string }, handlers: GenerationHandlers) => {
-                handlers.onStarted({ picture: { width: 400, height: 300 }, scaled: { width: 2048, height: 1536 }, side: 2048, temperature: 0.2, heat: null, promptTokens: 1000 });
+                handlers.onStarted({ picture: { width: 400, height: 300 }, scaled: { width: 2048, height: 1536 }, temperature: 0.2, heat: null, promptTokens: 1000 });
                 // The row shows only once it is a few squiggles long.
                 const texts = request.prefix ? [`<path d="M100 600H400"/></g></svg>`] : [head + row[0], row.slice(1).join("")];
                 texts.forEach((text) => handlers.onText(text, 900));
-                handlers.onDone({ tokens: 900, ms: 900, stopped: !request.prefix });
+                handlers.onDone({ tokens: 900, stopped: !request.prefix });
             });
             const started = runner.start();
             await settle();
@@ -303,17 +295,17 @@ describe("the live feed", () => {
             const reading: Reading = { picture: { width: 400, height: 300 }, lines: [{ quad, text: "Hello wor1d", sureness: 0.97, doubts: [9] }], unread: [] };
             const head = `<svg viewBox="0 0 400 300"><path d="M10 150H200" stroke="#000" stroke-width="2"/>`;
             const text = `<text x="22" y="40" font-size="20">Helo world</text></svg>`;
-            /** Draws the board with the model's text coming `later` or at once, and tells what went to the board. */
+            /** Draws with the model's text coming `later` or at once, and tells what went to the board. */
             const drawn = async (later: boolean) => {
                 const { runner, engine, reader, feeds, sent, release } = setup();
                 jest.mocked(reader.read).mockImplementation(async () => reading);
                 jest.mocked(engine.generate).mockImplementation(async (_id: string, _request: unknown, handlers: GenerationHandlers) => {
-                    handlers.onStarted({ picture: { width: 400, height: 300 }, scaled: { width: 2048, height: 1536 }, side: 2048, temperature: 0.2, heat: null, promptTokens: 1000 });
+                    handlers.onStarted({ picture: { width: 400, height: 300 }, scaled: { width: 2048, height: 1536 }, temperature: 0.2, heat: null, promptTokens: 1000 });
                     handlers.onText(head, 20);
                     // Long enough for the read line to go onto the board.
                     if (later) await new Promise((resolve) => setTimeout(resolve, 400));
                     handlers.onText(text, 10);
-                    handlers.onDone({ tokens: 30, ms: 900, stopped: false });
+                    handlers.onDone({ tokens: 30, stopped: false });
                 });
                 const started = runner.start();
                 await settle();
@@ -343,9 +335,9 @@ describe("the live feed", () => {
             const { runner, engine, reader, feeds, release } = setup();
             jest.mocked(reader.read).mockRejectedValue(new Error("the word reader stopped responding"));
             jest.mocked(engine.generate).mockImplementation(async (_id: string, _request: unknown, handlers: GenerationHandlers) => {
-                handlers.onStarted({ picture: { width: 400, height: 300 }, scaled: { width: 2048, height: 1536 }, side: 2048, temperature: 0.2, heat: null, promptTokens: 1000 });
+                handlers.onStarted({ picture: { width: 400, height: 300 }, scaled: { width: 2048, height: 1536 }, temperature: 0.2, heat: null, promptTokens: 1000 });
                 handlers.onText(`<svg viewBox="0 0 400 300"><text x="22" y="40" font-size="20">Hello world</text></svg>`, 30);
-                handlers.onDone({ tokens: 30, ms: 900, stopped: false });
+                handlers.onDone({ tokens: 30, stopped: false });
             });
             const started = runner.start();
             await settle();

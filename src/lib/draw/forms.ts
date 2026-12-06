@@ -1,8 +1,6 @@
 /**
- * Lines the board's own tools draw: a box, an ellipse or an arrow goes on
- * the board as a Drawdy shape or arrow, which moves, resizes and restyles as
- * one, as if drawn there. A hand-drawn one is never exact, so a line counts
- * when it keeps close to the clean form all the way along.
+ * Boxes, ellipses and arrows go on the board as Drawdy's own shapes, which move, resize and restyle as one.
+ * A hand-drawn one is never exact, so a line counts when it keeps close to the clean form all the way along.
  */
 
 import type { Primitive } from "../svg/scene.ts";
@@ -12,38 +10,26 @@ import { boundsOf, sampleAlong, signedArea, simplify, type Point, type Rect } fr
 export type Form =
     /** A box with corners rounded `radius` (0 is square). */
     | { kind: "box"; bounds: Rect; radius: number }
-    /** The ellipse that fills `bounds`. */
     | { kind: "ellipse"; bounds: Rect }
-    /** A line from its first point to its last, through the rest, with a head at its last. */
+    /** A line through `points`, with a head at its last. */
     | { kind: "arrow"; points: Point[] };
 
 export type FormKind = Form["kind"];
 
-export type Arrow = Extract<Form, { kind: "arrow" }>;
+type Arrow = Extract<Form, { kind: "arrow" }>;
 
 /**
- * How close a curved line must keep to a clean ellipse or rounded box:
- * within `share` of its shorter side, never asked closer than the pen's
- * width nor let stray more than `pens` widths. One no wider than `min` pen
- * widths is a dot or a dash, not a box. A rounded box encloses `area` of
- * its own at least, so a line that runs along a side and back is none, and
- * its corners take `corner` of its shorter side at most: past that it is a
- * pill or a polygon, not a box.
+ * A curved line keeps within `share` of its shorter side of a clean ellipse or rounded box, but never closer
+ * than the pen's width nor further than `pens` widths. One no wider than `min` pen widths is a dot or a dash.
+ * A rounded box encloses at least `area` of its own, so a line along a side and back is none, and its corners
+ * take at most `corner` of its shorter side: past that it is a pill or a polygon.
  */
 const FIT = { share: 0.12, pens: 4, min: 4, area: 0.7, corner: 0.3 } as const;
 
-/**
- * A hand-drawn box has four corners and leans: each side within `lean`
- * degrees of level or upright, in turn. A trapezoid or a parallelogram
- * leans further.
- */
+/** A hand-drawn box leans: each side within `lean` degrees of level or upright, in turn. A trapezoid or a parallelogram leans further. */
 const SQUARE = { lean: 12 } as const;
 
-/**
- * A ring turning more than `turn` degrees at a corner has corners: a
- * hexagon is no ellipse. A circle flattened into fewer pieces than that
- * allows stays a line, and is too small for that to show.
- */
+/** A ring turning more than `turn` degrees at a corner is no ellipse (a hexagon). A circle flattened that coarsely is too small for it to show. */
 const ROUND = { turn: 50 } as const;
 
 /** A rounded box's corner radius from how far its line passes from a corner of its bounds: a quarter circle passes `r(√2 − 1)` off. */
@@ -83,10 +69,7 @@ const sharpestTurn = (points: readonly Point[]): number => {
     return sharpest;
 };
 
-/** How far a line `width` wide may stray from a clean form whose shorter side is `side`. */
-const toleranceOf = (side: number, width: number) => Math.max(width, Math.min(FIT.share * side, FIT.pens * width));
-
-/** The square-cornered box four corners draw, leaning no more than SQUARE allows: its sides where the drawn ones run, on average. */
+/** The square-cornered box four corners draw (see SQUARE), its sides where the drawn ones run, on average. */
 const squareBoxOf = (corners: readonly Point[]): Form | null => {
     if (corners.length !== 5) return null;
     const slope = Math.tan((SQUARE.lean * Math.PI) / 180);
@@ -103,7 +86,7 @@ const squareBoxOf = (corners: readonly Point[]): Form | null => {
 const ellipseOf = (ring: readonly Point[], along: readonly Point[], b: Rect, near: number): Form | null =>
     sharpestTurn(ring) <= ROUND.turn && along.every((p) => ellipseDistance(p, b) <= near) ? { kind: "ellipse", bounds: b } : null;
 
-/** A box with rounded corners: their radius from how far its line passes from its bounds' corners, the middle two of four. */
+/** A box with rounded corners, their radius from how far its line passes from its bounds' corners: the middle two of four. */
 const roundedBoxOf = (ring: readonly Point[], along: readonly Point[], b: Rect, near: number): Form | null => {
     const corners: Point[] = [
         [b.x, b.y],
@@ -118,39 +101,32 @@ const roundedBoxOf = (ring: readonly Point[], along: readonly Point[], b: Rect, 
     return fits ? { kind: "box", bounds: b, radius } : null;
 };
 
-/** The box or ellipse a closed line `width` wide draws, if it draws one (see FIT, SQUARE and ROUND). */
 export const closedFormOf = (points: readonly Point[], width: number): Form | null => {
     const bounds = isClosed(points) ? boundsOf(points) : null;
     if (!bounds) return null;
     const side = Math.min(bounds.width, bounds.height);
     if (side < FIT.min * width) return null;
-    const near = toleranceOf(side, width);
+    const near = Math.max(width, Math.min(FIT.share * side, FIT.pens * width));
     const along = sampleAlong(points, near);
     return squareBoxOf(simplify(points, near)) ?? ellipseOf(points, along, bounds, near) ?? roundedBoxOf(points, along, bounds, near);
 };
 
 /**
- * An arrow's head: two barbs, each `min` to `max` degrees off the line
- * back along the shaft, one either side, longer than two pen widths and no
- * longer than `share` of the shaft. Hand-drawn barbs meet within `reach` of
- * the shaft's length of its end (two pen widths at least): a live drawing
- * of a whiteboard put its arrow's head 22% of the shaft past its end. A shaft turning
- * more than `turn` degrees anywhere is no arrow the board's tool draws: it
- * would round the corner off.
+ * An arrow's head: two barbs, one either side, each `min` to `max` degrees off the line back along the shaft,
+ * longer than two pen widths and at most `share` of the shaft. They meet within `reach` of the shaft's length
+ * of its end (a live drawing of a whiteboard put its head 22% of the shaft past its end). A shaft turning more
+ * than `turn` degrees is no arrow the board's tool draws: it would round the corner off.
  */
 const HEAD = { min: 15, max: 75, share: 0.6, reach: 0.25, turn: 45 } as const;
 
 const lengthOf = (points: readonly Point[]) => points.slice(1).reduce((sum, p, i) => sum + distance(points[i], p), 0);
 
-/** A barb: where it leaves the head's apex, and where it ends. */
 type Barb = { from: Point; to: Point };
 
 /**
- * The barbs of a piece of an arrow's head near `tip`: one from the apex, or
- * both as one line, straight or curved, through it. The apex is the point
- * furthest on, `back` pointing the other way: a barb's far end may lie
- * nearer the tip than the apex does. Null if the piece does not reach the
- * tip.
+ * The barbs of a piece of an arrow's head near `tip`: one from the apex, or both as one line through it. The
+ * apex is the point furthest on, as a barb's far end may lie nearer the tip than the apex does. Null if the
+ * piece does not reach the tip.
  */
 const barbsOf = (piece: readonly Point[], tip: Point, back: Point, reach: number): Barb[] | null => {
     const near = piece.map((_, i) => i).filter((i) => distance(piece[i], tip) <= reach);
@@ -161,15 +137,14 @@ const barbsOf = (piece: readonly Point[], tip: Point, back: Point, reach: number
     return ends.map((to) => ({ from: piece[apex], to }));
 };
 
-/** Whether `pieces` are two barbs at the shaft's last point: a head, as HEAD has it. */
 const headedAt = (shaft: readonly Point[], pieces: readonly (readonly Point[])[], width: number): boolean => {
     const tip = shaft[shaft.length - 1];
     const length = lengthOf(shaft);
     const behind = shaft.findLast((p) => distance(p, tip) > 2 * width) ?? shaft[0];
     const back: Point = [(behind[0] - tip[0]) / distance(behind, tip), (behind[1] - tip[1]) / distance(behind, tip)];
     const found = pieces.map((piece) => barbsOf(piece, tip, back, Math.max(2 * width, HEAD.reach * length)));
-    if (found.some((barbs) => barbs === null)) return false;
-    const barbs = found.flatMap((b) => b ?? []);
+    if (!found.every((barbs) => barbs !== null)) return false;
+    const barbs = found.flat();
     const fits = ({ from, to }: Barb) => {
         const [bx, by, long] = [to[0] - from[0], to[1] - from[1], distance(from, to)];
         const angle = (Math.acos(Math.max(-1, Math.min(1, (bx * back[0] + by * back[1]) / long))) * 180) / Math.PI;
@@ -179,10 +154,7 @@ const headedAt = (shaft: readonly Point[], pieces: readonly (readonly Point[])[]
     return barbs.length === 2 && barbs.every(fits) && side(barbs[0]) * side(barbs[1]) < 0;
 };
 
-/**
- * The arrow a shape's lines draw, if they are a shaft and a head at one end
- * of it (see HEAD), as the shaft running to its head. `width` is the pen's.
- */
+/** The arrow a shape's lines draw, if they are a shaft and a head at one end of it, as the shaft running to its head. */
 export const arrowOf = (lines: readonly (readonly Point[])[], width: number): Arrow | null => {
     if (lines.length < 2 || lines.length > 3 || lines.some(isClosed)) return null;
     const shaft = lines.reduce((a, b) => (lengthOf(b) > lengthOf(a) ? b : a));
@@ -196,11 +168,7 @@ export const arrowOf = (lines: readonly (readonly Point[])[], width: number): Ar
 /** Whether two colours are one pen: the same, or both grey or black, which the board draws alike in its own ink. */
 const samePen = (a: string, b: string) => a === b || (isGrey(a) && isGrey(b));
 
-/**
- * An element's primitives with its line's markers joined to the line when
- * they are lines in its pen, such as an arrow's head: one shape, so the
- * arrow is found whole and its head goes on the board with it.
- */
+/** An element's primitives with its line's markers joined to the line when they are lines in its pen, so an arrow is found whole, head and all. */
 export const withHeads = (primitives: readonly Primitive[]): Primitive[] => {
     const [line, ...marks] = primitives;
     if (line?.kind !== "shape" || line.fill || !line.stroke || marks.length === 0) return [...primitives];

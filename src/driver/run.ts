@@ -15,41 +15,34 @@ import type { EngineClient } from "./engine-client.ts";
 import type { ReaderClient } from "./reader-client.ts";
 import { readPhoto, readSource, type Source } from "./source.ts";
 
-export type RunnerDeps = {
+type RunnerDeps = {
     ddp: Ddp;
     generateId: () => string;
     engine: EngineClient;
     reader: ReaderClient;
-    /** Tells the panel how the current drawing is going. */
     report: (run: RunInfo | null) => void;
-    /** Sends the panel the drawing's new feed lines, along with each report. */
     feed: (runId: string, lines: FeedLine[]) => void;
     notify: (text: string, tone: Tone) => void;
-    /** The board's theme right now, so the pens read on it. */
+    /** Read when the model starts, so the pens suit the board's theme at that time. */
     theme: () => BoardTheme;
 };
 
-export type Runner = {
-    /** Draws the selection beside it. */
+type Runner = {
     start: () => Promise<void>;
     stop: () => void;
-    /** Takes the last drawing off the board (one undo step brings it back). */
     remove: () => Promise<void>;
     current: () => RunInfo | null;
-    /** The last drawing's feed so far, for a panel that starts again. */
     lines: () => FeedLine[];
 };
 
-/** How often strokes go onto the board while the model writes; each batch is one undo step. */
+/** Each flush is one undo step. */
 const FLUSH_EVERY_MS = 350;
 /** Elements per add command, so no single message gets huge. */
 const MAX_BATCH = 400;
-/** The panel hears about progress at most this often. */
 const REPORT_EVERY_MS = 300;
 
 const isFinite2 = ([x, y]: readonly [number, number]) => Number.isFinite(x) && Number.isFinite(y);
 
-/** Everything else near where the drawing could go, as rects to keep clear of. */
 const obstacles = async (ddp: Ddp, source: Source): Promise<Rect[]> => {
     const { rect } = source;
     const { drawdyElements } = await ddp.call("command:scene:query-rect", {
@@ -57,8 +50,7 @@ const obstacles = async (ddp: Ddp, source: Source): Promise<Rect[]> => {
         properties: ["type", "x", "y", "width", "height"],
     });
     const mine = new Set(source.ids);
-    // A frame around the picture is no reason to move out of it; what is in
-    // the frame still counts.
+    // A frame around the picture is no reason to move out of it; what is in the frame still counts.
     return drawdyElements.flatMap((e) =>
         mine.has(e.id) || e.type === "frame" || e.x === undefined || e.y === undefined
             ? []
@@ -71,7 +63,6 @@ type Active = {
     /** The engine's id for the model's current attempt at this drawing. */
     generation: string;
     ids: string[];
-    /** What happens in the drawing, line by line, for the panel. */
     feed: Feed;
     stopRequested: boolean;
     finished: boolean;
@@ -80,12 +71,9 @@ type Active = {
 };
 
 /**
- * For developers: with a `debug` entry in the extension's storage, each drawing's
- * SVG is kept as `debug/svg`, what the model wrote from each cut on as
- * `debug/cuts`, the words read from its photo as `debug/reading`, and its
- * feed, as the panel showed it, as `debug/feed`, to read back from the
- * page's IndexedDB. Users never have the entry, so nothing is stored for
- * them.
+ * For developers: with a `debug` entry in the extension's storage, each drawing keeps its SVG,
+ * what the model wrote from each cut on, the words read and the feed under `debug/` keys, to
+ * read back from the page's IndexedDB. Users never have the entry.
  */
 const keepForDebugging = async (ddp: Ddp, svg: string, cuts: readonly string[], reading: Reading | null, feed: readonly FeedLine[]) => {
     const flag = await ddp.call("command:kv-storage:get", { key: "debug" }).catch(() => null);
@@ -129,7 +117,6 @@ export const createRunner = (deps: RunnerDeps): Runner => {
             info: {
                 id: runId,
                 phase: "reading",
-                shapes: 0,
                 elements: 0,
                 labels: 0,
                 startedAt,
@@ -144,27 +131,23 @@ export const createRunner = (deps: RunnerDeps): Runner => {
                 settle = resolve;
             }),
         };
-        // The run starts before the photo decodes, which can take a while for a big one: the panel shows it
-        // with its Stop button, and another start is turned away.
+        // The run starts before a big photo's slow decode: the panel shows its Stop button, and another start is turned away.
         active = run;
         tell(true);
-        // The photo decodes while the board is searched for room.
         const [nearby, shown] = await Promise.all([obstacles(ddp, source).catch(() => []), readPhoto(source)]);
         const photo = shown?.photo ?? null;
         const frame = placeBeside(source.rect, nearby);
         feed.push({ kind: "photo-read", photo: photo && { width: photo.width, height: photo.height } });
-        // A model loaded or loading already says where it is; from here on, each step reports as it comes.
+        // Later states reach the feed through onState; this one came before the run.
         const state = engine.state();
         if (state.phase === "ready" || state.phase === "loading" || state.phase === "downloading") feed.push({ kind: "engine", state });
-        void focus(ddp, union([source.rect, frame]), { durationMs: 600 });
+        void focus(ddp, union([source.rect, frame]));
 
-        // Strokes wait here until the next flush; flushes run one at a time.
         let pending: DrawdyElementSchema[] = [];
-        /** New words for read lines on the board already, waiting the same way. */
+        /** New words for read lines already on the board. */
         let mends: { drawdyElementId: string; properties: { text: string } }[] = [];
-        /** The board element of each read line, by the line's place in the reading. */
+        /** The board element of each read line, by the line's index in the reading. */
         const readElements = new Map<number, string>();
-        /** Strokes and labels on the board so far, for the feed's summary. */
         const added = { strokes: 0, labels: 0 };
         let timer: ReturnType<typeof setTimeout> | undefined;
         const queue = serial();
@@ -199,11 +182,9 @@ export const createRunner = (deps: RunnerDeps): Runner => {
         };
 
         let sketcher: Sketcher | null = null;
-        /** The model's SVG so far, kept only for the debug hook below. */
         let written = "";
-        /** What the model wrote from each cut on, once stuck: kept for the same hook, to tune the watch for a stuck model. */
+        /** What the model wrote from each cut on, kept for the debug hook to tune the watch for a stuck model. */
         const cuts: string[] = [];
-        /** The photo's words, read before the model draws; null if they could not be. */
         let reading: Reading | null = null;
         const take = (plan: Plan, mended: readonly Mend[] = []) => {
             for (const stroke of plan.strokes) {
@@ -231,7 +212,7 @@ export const createRunner = (deps: RunnerDeps): Runner => {
         const end = async (phase: RunInfo["phase"], message?: string) => {
             if (run.finished) return;
             run.finished = true;
-            // No more SVG is coming: strokes held to see whether a label lands on them are drawn, and the read lines left go on.
+            // Strokes held to see whether a label lands on them are drawn, and the read lines left go on.
             if (sketcher) take(sketcher.finish());
             await flush().catch((err: unknown) => {
                 phase = "failed";
@@ -253,21 +234,19 @@ export const createRunner = (deps: RunnerDeps): Runner => {
 
         let retries = NO_RETRIES;
         let meter: ReturnType<typeof createMeter> | null = null;
-        /** Sends what the model wrote, or a tag of it cut short and ended, to the sketcher and its strokes on to the board. */
         const draw = (text: string) => {
             if (!sketcher) return;
             const sketch = sketcher.feed(text);
             take(sketch, sketch.mended);
-            run.info.shapes = sketcher.elements();
         };
-        /** Has the model write on from the SVG kept so far: `drawn` is on the board, `rest` is yet to be drawn. */
+        /** Has the model write on from the SVG kept so far: `drawn` is on the board, `rest` is not yet. */
         const generate = ({ drawn, rest }: { drawn: string; rest: string }): Promise<void> =>
             engine.generate(run.generation, { image: source.image, crop: source.crop, prefix: drawn + rest, tries: retries.tries }, {
                 onStarted: (info) => {
                     meter = createMeter();
                     if (retries.cuts === 0) feed.push({ kind: "picture", picture: info.picture, scaled: info.scaled });
-                    feed.push({ kind: "generating", temperature: info.temperature, heat: info.heat?.temperature ?? null, promptTokens: info.promptTokens });
-                    // The SVG kept from before a cut was told of as it was drawn.
+                    feed.push({ kind: "generating", temperature: info.temperature, heat: info.heat, promptTokens: info.promptTokens });
+                    // The feed told of the SVG kept from before a cut when it was first drawn.
                     let catchingUp = drawn.length > 0;
                     const wordsOn = sketcher?.wordsOn() ?? false;
                     sketcher = createSketcher({
@@ -298,8 +277,7 @@ export const createRunner = (deps: RunnerDeps): Runner => {
                     meter?.text(text, tokens).forEach((event) => feed.push(event));
                     draw(text);
                     tell();
-                    // The model is done once the SVG closes, and stuck if it writes the same
-                    // elements again and again, one without end, or on with nothing drawn.
+                    // A rut: the same elements again and again, one without end, or writing on with nothing drawn.
                     if (sketcher.finished() || sketcher.rut()) engine.stop(run.generation);
                 },
                 onDone: ({ tokens, stopped }) => {
@@ -333,7 +311,7 @@ export const createRunner = (deps: RunnerDeps): Runner => {
             });
         // Stopped while the photo decoded: the models were never asked.
         if (run.stopRequested) return end("stopped");
-        // The words are read first: where the reader is sure of a line, the model's text there gives way to it.
+        // Words first: where the reader is sure of a line, the model's text there gives way to it.
         if (shown) {
             feed.push({ kind: "reading-words" });
             tell(true);

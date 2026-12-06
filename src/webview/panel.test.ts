@@ -7,7 +7,7 @@ import type { DriverToWebview, RunInfo } from "../shared/protocol.ts";
 import { panelBody } from "./markup.ts";
 import { createPanel } from "./panel.ts";
 
-const RUN: RunInfo = { id: "r1", phase: "drawing", shapes: 3, elements: 12, labels: 0, startedAt: Date.now(), onBoard: true };
+const RUN: RunInfo = { id: "r1", phase: "drawing", elements: 12, labels: 0, startedAt: Date.now(), onBoard: true };
 const line = (text: string, t = 1234): FeedLine => ({ t, kind: "svg", text });
 
 /** A panel past setup, with a picture selected; `send` plays the driver's messages. */
@@ -23,12 +23,8 @@ const setup = () => {
 
 describe("the live feed", () => {
     // The panel's clock ticks every second while a drawing runs.
-    beforeEach(() => {
-        jest.useFakeTimers();
-    });
-    afterEach(() => {
-        jest.useRealTimers();
-    });
+    beforeEach(() => void jest.useFakeTimers());
+    afterEach(() => void jest.useRealTimers());
 
     it("shows each line with its time and kind, newest last", () => {
         const { send, feed, rows } = setup();
@@ -38,7 +34,6 @@ describe("the live feed", () => {
         expect(feed.hidden).toBe(false);
         expect(rows()).toEqual(["0:03svgfirst", "1:05board+3 strokes → 15 on the board"]);
         expect(feed.lastElementChild!.className).toBe("ln board");
-        // The whole line on hover, for one too long for its row.
         expect((feed.lastElementChild as HTMLElement).title).toBe("+3 strokes → 15 on the board");
     });
 

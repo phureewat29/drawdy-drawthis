@@ -14,7 +14,6 @@ import type { Ddp } from "./ddp.ts";
 import { webviewHtml } from "./webview-html.ts";
 
 const WEBVIEW_ID = "drawthis:panel";
-/** How long a new webview gets to start its script. */
 const START_TIMEOUT_MS = 20_000;
 
 const CONFIG: WebviewConfig = {
@@ -25,35 +24,26 @@ const CONFIG: WebviewConfig = {
 };
 
 export type Channel = {
-    /** The webview's DOM id. */
     id: string;
-    /** Opens the panel (or brings it back) once its script is listening. */
+    /** Opens the panel, or brings it back, and resolves once its script is listening. */
     open: () => Promise<void>;
     /** Resolves once the webview is listening, opening it only if needed. */
     ensure: () => Promise<void>;
     post: (message: DriverToWebview) => void;
-    /** Feeds in a `subscription:webview:message` body. */
     receive: (raw: unknown) => void;
     subscribe: (handler: (message: WebviewToDriver) => void) => void;
     pushTheme: () => void;
 };
 
-/**
- * Drawdy's theme for the webview's `:root`: its `--dd-*` design tokens as
- * they are, plus the colour scheme so form controls and scrollbars match.
- */
-export const themeCss = (styling: ModuleStyling): string =>
+/** Drawdy's `--dd-*` tokens for the webview's `:root`, plus the colour scheme so form controls and scrollbars match. */
+const themeCss = (styling: ModuleStyling): string =>
     `color-scheme: ${styling.theme};` +
     Object.entries(styling.tokens ?? {})
         .filter(([name]) => name.startsWith("--dd-"))
         .map(([name, value]) => `${name}: ${value};`)
         .join("");
 
-/**
- * The driver's end of the Draw This! webview: creates it, waits for its script
- * to announce `ready`, queues messages until then, and checks every message
- * coming back against the protocol.
- */
+/** The driver's end of the webview: queues messages until its script announces `ready`, and checks every message coming back. */
 export const createChannel = (deps: { ddp: Ddp; styling: () => ModuleStyling }): Channel => {
     const { ddp, styling } = deps;
     const id = WEBVIEW_ID;
@@ -94,10 +84,8 @@ export const createChannel = (deps: { ddp: Ddp; styling: () => ModuleStyling }):
             ];
         });
 
-    // Drawdy removes a driver's webview along with the driver, so a webview
-    // with this id is always this driver's own: new, or reopened after the
-    // user closed the panel. It keeps its state while hidden, which the model
-    // needs: a drawing goes on while the panel is closed.
+    // Drawdy removes a driver's webview with the driver, so this id is always ours. It keeps its
+    // state while closed, which the model needs: a drawing goes on with the panel closed.
     const create = async () => {
         await ddp.call("command:webview:create", {
             webviewDomId: id,

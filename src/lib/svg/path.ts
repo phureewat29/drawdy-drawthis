@@ -1,10 +1,4 @@
-/**
- * Path geometry: SVG path data to cubic Bézier outlines, affine transforms
- * of those outlines, and flattening them to polylines.
- *
- * Curves are transformed before they are flattened (an affine map keeps a
- * Bézier a Bézier), so flattening happens at the size the strokes are drawn.
- */
+// Curves are transformed before they are flattened (an affine map keeps a Bézier a Bézier), so flattening happens at the size the strokes are drawn.
 
 import { apply, type Matrix, type Point } from "./transform.ts";
 
@@ -12,12 +6,11 @@ export type Segment = { kind: "L"; to: Point } | { kind: "C"; c1: Point; c2: Poi
 
 export type Subpath = { start: Point; segments: Segment[]; closed: boolean };
 
-/** A flattened subpath: points in order; a closed one does not repeat its start. */
+/** A closed one does not repeat its start. */
 export type Polyline = { points: Point[]; closed: boolean };
 
 const isCommand = (ch: string) => /[MmLlHhVvCcSsQqTtAaZz]/.test(ch);
 
-/** Reads numbers (and arc flags) from path data, one at a time. */
 const reader = (d: string) => {
     let i = 0;
     const skip = () => {
@@ -60,10 +53,7 @@ const reader = (d: string) => {
     };
 };
 
-/**
- * An elliptical arc from `p0` as cubic Béziers (SVG implementation notes,
- * F.6.5), split so no piece spans more than 90°.
- */
+/** SVG implementation notes F.6.5, split so no piece spans more than 90°. */
 export const arcToCubics = (
     p0: Point,
     rxIn: number,
@@ -95,10 +85,7 @@ export const arcToCubics = (
     const cy1 = (-coef * ry * x1) / rx;
     const cx = cos * cx1 - sin * cy1 + (p0[0] + to[0]) / 2;
     const cy = sin * cx1 + cos * cy1 + (p0[1] + to[1]) / 2;
-    const vAngle = (ux: number, uy: number, vx: number, vy: number) => {
-        const a = Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
-        return a;
-    };
+    const vAngle = (ux: number, uy: number, vx: number, vy: number) => Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
     const theta1 = vAngle(1, 0, (x1 - cx1) / rx, (y1 - cy1) / ry);
     let delta = vAngle((x1 - cx1) / rx, (y1 - cy1) / ry, (-x1 - cx1) / rx, (-y1 - cy1) / ry);
     if (!sweep && delta > 0) delta -= 2 * Math.PI;
@@ -189,8 +176,7 @@ export const parsePath = (d: string): Subpath[] => {
         }
         const arity = { M: 2, L: 2, H: 1, V: 1, C: 6, S: 4, Q: 4, T: 2, A: 7 }[upper] ?? 0;
         if (!r.hasNumber()) {
-            if (next) continue;
-            r.skipJunk();
+            if (!next) r.skipJunk();
             continue;
         }
         let args: number[] | null;
@@ -309,7 +295,7 @@ const flattenCubic = (p0: Point, c1: Point, c2: Point, p3: Point, tolerance: num
     flattenCubic(m, bc, c, p3, tolerance, out, depth + 1);
 };
 
-/** Polylines within `tolerance` of the curves (in the outline's own units). */
+/** `tolerance` is in the outline's own units. */
 export const flatten = (subpaths: readonly Subpath[], tolerance: number): Polyline[] =>
     subpaths.map((s) => {
         const points: Point[] = [s.start];
@@ -319,7 +305,6 @@ export const flatten = (subpaths: readonly Subpath[], tolerance: number): Polyli
             else flattenCubic(pen, seg.c1, seg.c2, seg.to, tolerance, points);
             pen = seg.to;
         }
-        // A closed outline that returns to its start doesn't need the start twice.
         const last = points[points.length - 1];
         if (s.closed && points.length > 1 && Math.hypot(last[0] - s.start[0], last[1] - s.start[1]) < 1e-9) points.pop();
         return { points, closed: s.closed };

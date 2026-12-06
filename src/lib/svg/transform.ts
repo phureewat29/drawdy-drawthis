@@ -1,5 +1,3 @@
-/** 2D affine matrices in SVG's `matrix(a b c d e f)` order, and their parsing. */
-
 export type Point = readonly [number, number];
 
 /** Maps (x, y) to (a·x + c·y + e, b·x + d·y + f). */
@@ -31,7 +29,6 @@ export const rotate = (degrees: number, cx = 0, cy = 0): Matrix => {
     return cx === 0 && cy === 0 ? turn : multiply(translate(cx, cy), multiply(turn, translate(-cx, -cy)));
 };
 
-/** How much the matrix scales lengths, on average over directions. */
 export const meanScale = (m: Matrix): number => Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2]));
 
 /** Numbers in an SVG list: commas or spaces, and "1-2" or ".5.5" without either. */
@@ -78,7 +75,7 @@ export const parseViewBox = (text: string | undefined): ViewBox | null => {
 };
 
 /** The canvas size the model draws on when an SVG names no size. */
-export const DEFAULT_CANVAS = 2048;
+const DEFAULT_CANVAS = 2048;
 
 /** A root `width` or `height` in user units; 0 when unset, not positive, or relative (`100%`). */
 const side = (value: string | undefined) => {
@@ -86,10 +83,7 @@ const side = (value: string | undefined) => {
     return n > 0 && Number.isFinite(n) && !value!.trim().endsWith("%") ? n : 0;
 };
 
-/**
- * The model's canvas, from the root `<svg>`'s `viewBox` or size. The model's
- * canvas is square, so a size it gives for one side holds for the other.
- */
+// The model's canvas is square, so a size it gives for one side holds for the other.
 export const canvasOf = (attrs: Record<string, string>): ViewBox => {
     const box = parseViewBox(attrs.viewBox);
     if (box) return box;
@@ -97,10 +91,7 @@ export const canvasOf = (attrs: Record<string, string>): ViewBox => {
     return { x: 0, y: 0, width, height: side(attrs.height) || width };
 };
 
-/**
- * Maps `viewBox` into the `width × height` box at (x, y), keeping its aspect
- * ratio and centring it (SVG's default `xMidYMid meet`).
- */
+// SVG's default `xMidYMid meet`: aspect ratio kept, centred.
 export const fitViewBox = (viewBox: ViewBox, box: { x: number; y: number; width: number; height: number }): Matrix => {
     const s = Math.min(box.width / viewBox.width, box.height / viewBox.height);
     const dx = box.x + (box.width - viewBox.width * s) / 2 - viewBox.x * s;

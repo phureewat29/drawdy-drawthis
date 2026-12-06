@@ -1,28 +1,22 @@
-/**
- * The slice of the transformers.js 4 API Draw This! uses. The library itself is
- * loaded at runtime (see engine.ts), so only these types are compiled in.
- */
+/** The slice of the transformers.js 4 API in use. The library itself loads at runtime (see depot.ts). */
 
-export type ProgressInfo =
-    | { status: "progress_total"; loaded: number; total: number }
-    | { status: "progress"; file: string; loaded: number; total: number }
-    | { status: string };
+export type ProgressInfo = { status: "progress_total"; loaded: number; total: number } | { status: string };
 
-export type Tokenizer = unknown;
+type Tokenizer = unknown;
 
 export type Processor = {
     (image: RawImage, text: string): Promise<Record<string, unknown>>;
     tokenizer: Tokenizer;
 };
 
-export type StoppingCriteria = { interrupt(): void; reset(): void; interrupted: boolean };
+export type StoppingCriteria = { interrupt(): void; interrupted: boolean };
 
-export type Streamer = unknown;
+type Streamer = unknown;
 
 /** Changes the scores of the next token, in place: `logits.data` holds one score for each token of the vocabulary. */
 export type LogitsProcessor = (ids: unknown, logits: { data: Float32Array }) => { data: Float32Array };
 
-export type GenerateOptions = Record<string, unknown> & {
+type GenerateOptions = Record<string, unknown> & {
     max_new_tokens: number;
     do_sample: boolean;
     temperature?: number;
@@ -49,8 +43,7 @@ export type PlainModel = {
     dispose(): Promise<unknown>;
 };
 
-/** How to load one plain ONNX file as a model: `config` stands in for the config file it lacks. */
-export type PlainModelOptions = {
+type PlainModelOptions = {
     config: { model_type: "custom" };
     revision: string;
     /** The file's name without `.onnx`, in `subfolder` of the repo. */
@@ -60,13 +53,13 @@ export type PlainModelOptions = {
     device: "webgpu";
 };
 
-/** What transformers.js expects of `env.customCache` (a Web Cache subset). */
+/** What transformers.js expects of `env.customCache`: a subset of the Web Cache API. */
 export type CustomCache = {
     match(key: string): Promise<Response | undefined>;
     put(key: string, response: Response): Promise<void>;
 };
 
-export type PretrainedOptions = {
+type PretrainedOptions = {
     revision?: string;
     progress_callback?: (info: ProgressInfo) => void;
     device?: "webgpu";

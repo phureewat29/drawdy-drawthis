@@ -1,14 +1,5 @@
-/**
- * Messages between the driver (Drawdy's extension worker) and the Draw This!
- * webview, which hosts the panel, the picture model and the word reader.
- *
- * The models run in the webview because Drawdy starts drivers from `blob:`
- * URLs in an opaque frame, which get no WebGPU, while a webview (a sandboxed
- * `srcdoc` frame of a secure page) does.
- *
- * Messages from the webview are checked at runtime with `webviewToDriver`
- * before the driver acts on them.
- */
+// The models run in the webview, not the driver: Drawdy starts drivers from `blob:` URLs in an opaque frame,
+// which gets no WebGPU, while a webview (a sandboxed `srcdoc` frame of a secure page) does.
 
 import type { FeedLine } from "../lib/feed.ts";
 import * as g from "../lib/guard.ts";
@@ -17,13 +8,8 @@ import type { StripBatch } from "../lib/read/strips.ts";
 
 export type ModelFile = { path: string; size: number };
 
-/**
- * The image-to-SVG model, as an ONNX build for transformers.js, pinned to a
- * revision so files cached on the device can never go stale.
- *
- * Two sets of weights: half precision where the GPU supports `shader-f16`,
- * full precision elsewhere. Sizes are exact, for honest progress.
- */
+// Pinned to a revision so files cached on the device never go stale. Half precision where the GPU supports
+// `shader-f16`, full elsewhere. Sizes are exact, for honest progress.
 export const MODEL = {
     id: "linoyts/Unlimited-SVG-ONNX",
     revision: "d9f71597c0b90fbb71db3997aaeb00dadf68bc61",
@@ -60,12 +46,7 @@ export const MODEL = {
     },
 } as const;
 
-/**
- * The word reader's two models, as plain ONNX files, each pinned to a
- * revision: a detector that finds the lines of writing in a picture, and a
- * recogniser that reads each line. The recogniser's settings file lists
- * its letters.
- */
+// Each pinned to a revision. The recogniser's settings file (inference.yml) lists its letters.
 export const READER = {
     detector: {
         id: "PaddlePaddle/PP-OCRv6_medium_det_onnx",
@@ -82,9 +63,9 @@ export const READER = {
     },
 } as const;
 
-export type Precision = "fp16" | "fp32";
+const precision = g.oneOf(["fp16", "fp32"] as const);
+type Precision = g.Infer<typeof precision>;
 
-/** Total download for a precision, in bytes: the picture model at that precision, and the word reader. */
 export const downloadSize = (precision: Precision): number =>
     [...MODEL.shared, ...MODEL[precision].files, ...READER.detector.files, ...READER.recogniser.files].reduce((sum, f) => sum + f.size, 0);
 
@@ -100,16 +81,12 @@ export type WebviewConfig = {
     model: typeof MODEL;
     reader: typeof READER;
     transformers: typeof TRANSFORMERS;
-    /** Bytes to download for each precision of weights. */
     downloadBytes: Record<Precision, number>;
 };
 
-const precision = g.oneOf(["fp16", "fp32"] as const);
-
-export const engineState = g.union(
-    /** Not loaded; `precision` is the weights this GPU will use, once known. */
+const engineState = g.union(
+    /** `precision`: the weights this GPU will use, once known. */
     g.object({ phase: g.literal("idle"), precision: g.optional(precision) }),
-    /** This browser can't run the model; `reason` says why, for the panel. */
     g.object({ phase: g.literal("unsupported"), reason: g.string }),
     g.object({
         phase: g.literal("downloading"),
@@ -129,26 +106,19 @@ export type EngineState = g.Infer<typeof engineState>;
 
 const size = g.object({ width: g.number, height: g.number });
 
-/**
- * How the engine set out on a drawing, for the live feed: the picture's
- * size, scaled to `scaled` and centred on a grey square `side` wide as the
- * model reads it, the temperature it samples at, the higher one it starts
- * at for `heat.tokens` tokens after a loop, and the prompt's length in
- * tokens (picture and kept SVG), when the processor tells it.
- */
-export const genInfo = g.object({
+// The model reads the picture scaled to `scaled`. `heat`: the hotter temperature a retry starts at.
+// `promptTokens` counts picture and kept SVG.
+const genInfo = g.object({
     picture: size,
     scaled: size,
-    side: g.number,
     temperature: g.number,
-    heat: g.nullable(g.object({ temperature: g.number, tokens: g.number })),
+    heat: g.nullable(g.number),
     promptTokens: g.nullable(g.number),
 });
 export type GenInfo = g.Infer<typeof genInfo>;
 
 export type Tone = "info" | "success" | "error";
 
-/** What the driver knows about the selection, for the panel's Draw button. */
 export type SelectionInfo = { kind: "none" } | { kind: "image" } | { kind: "elements"; count: number };
 
 export type RunPhase = "reading" | "drawing" | "done" | "stopped" | "failed";
@@ -156,44 +126,38 @@ export type RunPhase = "reading" | "drawing" | "done" | "stopped" | "failed";
 export type RunInfo = {
     id: string;
     phase: RunPhase;
-    /** SVG elements drawn so far, and the board elements they became, `labels` of them text. */
-    shapes: number;
+    /** Board elements drawn so far, `labels` of them text. */
     elements: number;
     labels: number;
     startedAt: number;
-    /** Set once finished. */
     endedAt?: number;
-    /** Why it stopped early or failed, in words for the panel. */
+    /** For the panel: why it stopped early or failed. */
     message?: string;
-    /** Whether its elements are still on the board (Remove and Select apply). */
+    /** Whether Remove and Select still apply. */
     onBoard: boolean;
 };
 
 export type DriverToWebview =
     | { type: "theme"; css: string }
     // engine
-    /** Downloads what is missing (only after the user agreed) and loads the model. */
+    /** Sent only after the user agreed to the download. */
     | { type: "prepare" }
     | {
           type: "generate";
           runId: string;
           image: Blob;
           crop: Crop | null;
-          /** SVG the model already wrote, to carry on from rather than start over. */
+          /** SVG the model already wrote, to carry on from. */
           prefix: string;
-          /** Retries running at the place the model got stuck, 0 for a fresh start: each samples more freely. */
+          /** Retries at the place the model got stuck, 0 for a fresh start: each samples more freely. */
           tries: number;
       }
     | { type: "stop"; runId: string }
-    /** Deletes the downloaded models from this device. */
     | { type: "forget" }
     // word reader
-    /** Asks where the picture's writing is: the detector reads the picture scaled to `size`. */
+    /** The detector reads the picture scaled to `size`. */
     | { type: "detect"; runId: string; image: Blob; crop: Crop | null; size: Size }
-    /**
-     * Asks what the lines say: each strip is cut from the picture, taken as
-     * `picture` pixels in size, `height` pixels tall (see `lib/read/strips.ts`).
-     */
+    /** Strips are cut from the picture taken as `picture` pixels in size, `height` pixels tall (see `lib/read/strips.ts`). */
     | { type: "recognise"; runId: string; image: Blob; crop: Crop | null; picture: Size; height: number; batches: StripBatch[] }
     | { type: "store-got"; requestId: number; value: Record<string, unknown> | null }
     /** `ok` is false when storage refused a write (permission denied, disk full). */
@@ -202,7 +166,6 @@ export type DriverToWebview =
     | { type: "setup"; needed: boolean }
     | { type: "selection"; selection: SelectionInfo }
     | { type: "run"; run: RunInfo | null }
-    /** New lines of the drawing's live feed, oldest first. */
     | { type: "feed"; runId: string; lines: FeedLine[] }
     | { type: "notice"; text: string; tone: Tone };
 
@@ -215,17 +178,15 @@ export const webviewToDriver = g.union(
     g.object({ type: g.literal("store-get"), requestId: g.number, key: g.string }),
     g.object({ type: g.literal("store-put"), requestId: g.number, key: g.string, value: record }),
     g.object({ type: g.literal("store-delete"), requestId: g.number, key: g.string }),
-    /** The model began writing. */
     g.object({ type: g.literal("gen-started"), runId: g.string, info: genInfo }),
-    /** The next piece of SVG text. */
     g.object({ type: g.literal("svg"), runId: g.string, text: g.string, tokens: g.number }),
-    g.object({ type: g.literal("gen-done"), runId: g.string, tokens: g.number, ms: g.number, stopped: g.boolean }),
+    g.object({ type: g.literal("gen-done"), runId: g.string, tokens: g.number, stopped: g.boolean }),
     g.object({ type: g.literal("gen-failed"), runId: g.string, message: g.string }),
     g.object({ type: g.literal("forgotten") }),
     // word reader
-    /** The detector's answer: how likely each pixel of its input lies on writing, from 0 to 255. */
+    /** How likely each pixel of the detector's input lies on writing, from 0 to 255. */
     g.object({ type: g.literal("detected"), runId: g.string, map: g.object({ width: g.number, height: g.number, data: g.instanceOf(Uint8Array) }) }),
-    /** The recogniser's answer for each strip, in the order asked, and its settings file, which lists its letters. */
+    /** One answer per strip, in the order asked; `settings` lists the letters. */
     g.object({
         type: g.literal("recognised"),
         runId: g.string,

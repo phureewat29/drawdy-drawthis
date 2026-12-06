@@ -6,13 +6,13 @@ import { join } from "node:path";
 import { rollup, type OutputOptions, type RollupOptions } from "rollup";
 import { loadConfigFile } from "rollup/loadConfigFile";
 
-export type ExtensionManifest = {
+type ExtensionManifest = {
     driverId: string;
     main: string;
     [key: string]: unknown;
 };
 
-export type PackedExtension = {
+type PackedExtension = {
     bytes: Uint8Array;
     manifest: ExtensionManifest;
 };
@@ -23,7 +23,7 @@ const CONFIG_FILES = [
     "rollup.config.ts",
 ];
 
-export function packExtension(dir: string): PackedExtension {
+function packExtension(dir: string): PackedExtension {
     const path = join(dir, "manifest.json");
     const manifestRaw = readFileSync(path, "utf8");
     if (!manifestRaw) {
