@@ -77,6 +77,26 @@ export const parseViewBox = (text: string | undefined): ViewBox | null => {
     return n.length === 4 && n[2] > 0 && n[3] > 0 ? { x: n[0], y: n[1], width: n[2], height: n[3] } : null;
 };
 
+/** The canvas size the model draws on when an SVG names no size. */
+export const DEFAULT_CANVAS = 2048;
+
+/** A root `width` or `height` in user units; 0 when unset, not positive, or relative (`100%`). */
+const side = (value: string | undefined) => {
+    const n = parseFloat(value ?? "");
+    return n > 0 && Number.isFinite(n) && !value!.trim().endsWith("%") ? n : 0;
+};
+
+/**
+ * The model's canvas, from the root `<svg>`'s `viewBox` or size. The model's
+ * canvas is square, so a size it gives for one side holds for the other.
+ */
+export const canvasOf = (attrs: Record<string, string>): ViewBox => {
+    const box = parseViewBox(attrs.viewBox);
+    if (box) return box;
+    const width = side(attrs.width) || side(attrs.height) || DEFAULT_CANVAS;
+    return { x: 0, y: 0, width, height: side(attrs.height) || width };
+};
+
 /**
  * Maps `viewBox` into the `width × height` box at (x, y), keeping its aspect
  * ratio and centring it (SVG's default `xMidYMid meet`).

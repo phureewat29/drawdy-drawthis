@@ -393,6 +393,13 @@ describe("sketcher", () => {
         expect(sketcher.feed(`<path d="M1 9L9 1" stroke="red"/>`).strokes).toHaveLength(0);
     });
 
+    it("draws nothing from where the model got stuck, even in the chunk that shows it", () => {
+        const loop = `<svg viewBox="0 0 10 10">` + `<path d="M1 1L5 5" stroke="red"/>`.repeat(12) + `<path d="M1 9L9 1" stroke="blue"/>`;
+        const { strokes } = createSketcher({ frame: FRAME, theme: "light" }).feed(loop);
+        // One copy stays; the copies after it and the line after them are past the cut.
+        expect(new Set(strokes.map((s) => s.color)).size).toBe(1);
+    });
+
     it("draws a photographed board's writing, without its frame, tray or the wall around it", () => {
         const sketcher = createSketcher({ frame: FRAME, theme: "dark" });
         const { strokes, labels } = sketcher.feed(
@@ -625,6 +632,8 @@ describe("sketcher", () => {
                 `${curve("M10 56Q30 16 50 56T90 56")}${curve(wave, ' stroke-width="4"')}${curve(wave, ' stroke="#cc3333"')}</svg>`
         );
         const wide = strokes.filter((s) => s.width > strokes[0].width);
+        // The wave, the one beside it, the wider one and the red one: no copy, and not the thinner part either.
+        expect(strokes).toHaveLength(4);
         expect(strokes.filter((s) => s.color === strokes[0].color && s.width === strokes[0].width)).toHaveLength(2);
         expect(wide).toHaveLength(1);
         expect(new Set(strokes.map((s) => s.color)).size).toBe(2);
@@ -632,9 +641,9 @@ describe("sketcher", () => {
 
     it("notices one tag that never ends", () => {
         const sketcher = createSketcher({ frame: FRAME, theme: "light" });
-        // A long tag that ends is fine.
-        const svg = `<svg viewBox="0 0 1024 1024"><path d="M97 217${"L111 220".repeat(150)}Z"/>`;
-        sketcher.feed(svg);
+        // A long tag that ends short of the limit is fine, however it streams in.
+        const svg = `<svg viewBox="0 0 1024 1024"><path d="M97 217${"L111 220".repeat(360)}Z"/>`;
+        for (let i = 0; i < svg.length; i += 24) sketcher.feed(svg.slice(i, i + 24));
         expect(sketcher.rut()).toBeNull();
         sketcher.feed(`<path d="M97 217`);
         for (let i = 0; i < 150; i++) sketcher.feed(`Q101 213 107 216L111 220`);

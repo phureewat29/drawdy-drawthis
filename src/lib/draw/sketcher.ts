@@ -4,14 +4,13 @@
  * frame on the board.
  */
 
-import { createSvgStream, type SvgNode } from "../svg/document.ts";
+import { createSvgStream } from "../svg/document.ts";
 import { createSceneReader } from "../svg/scene.ts";
-import { length } from "../svg/shapes.ts";
-import { fitViewBox, parseViewBox, type Matrix, type ViewBox } from "../svg/transform.ts";
+import { canvasOf, fitViewBox, type Matrix, type ViewBox } from "../svg/transform.ts";
 import type { Rect } from "./geometry.ts";
 import { createLoopGuard, type Rut } from "./loops.ts";
 import { createPhotoInk, type Photo, type PhotoInk } from "./photo.ts";
-import { createRepeats } from "./repeats.ts";
+import { createRepeats, type Repeats } from "./repeats.ts";
 import { clearOf, followParagraph, inkOf, penUnit, planPrimitive, restates, sheetOf, surfaceOf, WHITE_PAPER, type BoardTheme, type Ink, type Label, type Plan, type Sheet, type Stroke } from "./plan.ts";
 
 export type SketchOptions = {
@@ -29,25 +28,14 @@ export type Sketcher = {
     drawing: () => Rect | null;
     /** Elements drawn so far. */
     elements: () => number;
-    /** Where the model got stuck, if it did; nothing after that is drawn (see `createLoopGuard`). */
+    /** Where the model got stuck, if it did; once it is found, nothing from its cut on is drawn (see `createLoopGuard`). */
     rut: () => Rut | null;
     /** Whether the SVG has ended. */
     finished: () => boolean;
 };
 
-/** The canvas size the model draws on when an SVG names no size. */
-const DEFAULT_CANVAS = 2048;
 /** How far curves may stray when flattened, in reference pixels. */
 const TOLERANCE = 0.35;
-
-const canvasOf = (root: SvgNode): ViewBox => {
-    const vb = parseViewBox(root.attrs.viewBox);
-    if (vb) return vb;
-    // The model's canvas is square, so a size it gives for one side holds for the other.
-    const width = length(root.attrs.width) || length(root.attrs.height) || DEFAULT_CANVAS;
-    const height = length(root.attrs.height) || width;
-    return { x: 0, y: 0, width, height };
-};
 
 /** How far from 1:1 a canvas may be and still count as square. */
 const SQUARE = 0.02;
@@ -73,6 +61,8 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
     let drawing: Rect | null = null;
     let reader: ReturnType<typeof createSceneReader> | null = null;
     let photoInk: PhotoInk | null = null;
+    /** Strokes drawn so far, so one the model draws again on top goes down once. */
+    let repeats: Repeats | null = null;
     let count = 0;
     /** What the picture is drawn on so far: its paper until it paints a surface of its own. */
     let surface = WHITE_PAPER;
@@ -81,7 +71,7 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
     const guard = createLoopGuard();
 
     const stream = createSvgStream((root) => {
-        const canvas = pictureArea(canvasOf(root), frame.width / frame.height);
+        const canvas = pictureArea(canvasOf(root.attrs), frame.width / frame.height);
         rootMatrix = fitViewBox(canvas, frame);
         const s = rootMatrix[0];
         drawing = { x: rootMatrix[4] + canvas.x * s, y: rootMatrix[5] + canvas.y * s, width: canvas.width * s, height: canvas.height * s };
@@ -93,6 +83,7 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
         });
         // The model's canvas is the whole picture, so the photo maps onto the drawing's area.
         photoInk = options.photo ? createPhotoInk(options.photo, drawing) : null;
+        repeats = createRepeats(drawing);
     });
 
     /** Labels placed so far, so the same words written twice in one place (a shadow, a slip) go down once. */
@@ -101,8 +92,6 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
     const written: Label[] = [];
     /** Strokes drawn so far, for labels to keep clear of. */
     const ink: Ink[] = [];
-    /** Strokes drawn so far, so one the model draws again on top goes down once. */
-    const repeats = createRepeats();
     /** The scale text of each size is written at: the first text of a size sets it (see `textScale`). */
     const scales = new Map<number, number>();
     const textScale = (fontSize: number, wanted: number) => {
@@ -113,14 +102,19 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
     const isTwin = (label: Label) =>
         placed.some((p) => p.text === label.text && Math.hypot(p.x - label.x, p.y - label.y) < 0.5 * label.fontSize);
 
+    /** Characters fed so far, to find where a rut's cut falls in the chunk that shows it. */
+    let fed = 0;
+
     const feed = (chunk: string): Plan => {
         const strokes: Stroke[] = [];
         const labels: Label[] = [];
-        // What the model writes once stuck is cut away, so it is not drawn; the chunk that shows it may draw one copy too many.
+        // What the model writes once stuck is cut away, so nothing from the cut on is drawn, however the text is chunked.
         if (guard.rut()) return { strokes, labels };
-        guard.feed(chunk);
-        for (const node of stream.feed(chunk)) {
-            if (!reader || !drawing) continue;
+        const rut = guard.feed(chunk);
+        const text = rut ? chunk.slice(0, Math.max(0, rut.at - fed)) : chunk;
+        fed += chunk.length;
+        for (const node of stream.feed(text)) {
+            if (!reader || !drawing || !repeats) continue;
             const area = drawing;
             /** This element's labels: the lines of one text, cleared together. */
             const lines: Label[] = [];

@@ -7,7 +7,7 @@
 
 import { DRAWABLE, NOT_RENDERED } from "../svg/document.ts";
 import { length, SHAPE_ELEMENTS } from "../svg/shapes.ts";
-import { fitViewBox, IDENTITY, multiply, parseTransform, parseViewBox, translate, type Matrix } from "../svg/transform.ts";
+import { canvasOf, fitViewBox, IDENTITY, multiply, parseTransform, parseViewBox, translate, type Matrix } from "../svg/transform.ts";
 import { createXmlTokenizer, type XmlEvent } from "../svg/xml.ts";
 import { inkOf, sameInk, type Ink, type InkGrid } from "./ink.ts";
 
@@ -153,12 +153,6 @@ const loopCut = (copies: Frame[]): Frame => {
     let first = at.length - 2;
     while (first > 0 && at[first] - at[first - 1] <= 2 * period + 40) first--;
     return lift(copies[first + 1], copies[first].end);
-};
-
-/** The larger side of the model's canvas, from the root's `viewBox` or size. */
-const canvasSize = (attrs: Record<string, string>) => {
-    const box = parseViewBox(attrs.viewBox);
-    return (box ? Math.max(box.width, box.height) : Math.max(length(attrs.width), length(attrs.height))) || USUAL_CANVAS;
 };
 
 /** The transform an element adds, a nested `<svg>`'s place and `viewBox` included, as in the drawing. */
@@ -322,10 +316,11 @@ export const createLoopGuard = (): LoopGuard => {
             const frame = open(event);
             if (!root) {
                 root = frame;
-                const canvas = canvasSize(event.attrs);
+                // The same canvas the drawing reads, so an SVG that names no size is judged at the drawing's scale.
+                const box = canvasOf(event.attrs);
+                const canvas = Math.max(box.width, box.height);
                 hair = canvas / USUAL_CANVAS;
-                const box = parseViewBox(event.attrs.viewBox);
-                grid = { size: INK_CELL * hair, x: box?.x ?? 0, y: box?.y ?? 0 };
+                grid = { size: INK_CELL * hair, x: box.x, y: box.y };
                 spotSizes = { smallest: SPOT_SMALLEST * hair, largest: SPOT_LARGEST * canvas };
                 stallFrom = event.end;
             }

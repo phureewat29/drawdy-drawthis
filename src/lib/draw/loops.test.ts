@@ -62,6 +62,13 @@ describe("loop guard", () => {
         expect(watch(svg).rut?.kind).toBe("repeat");
     });
 
+    it("judges an SVG that names no size on the drawing's own 2048 canvas", () => {
+        const far = (i: number) => `<circle cx="${200 + i * 140}" cy="1200" r="40"/><circle cx="${200 + i * 140}" cy="1400" r="40"/>`;
+        // 1.5 units apart: a hair on a 2048 canvas, though not on a 1024 one.
+        const body = Array.from({ length: 10 }, (_, i) => `<path d="M200 ${400 + (i % 2) * 1.5}L600 ${800 - (i % 2) * 1.5}" stroke="#333"/>` + far(i)).join("\n");
+        expect(watch(`<svg>` + body).rut?.kind).toBe("repeat");
+    });
+
     it("picks up after a loop with one copy kept, and the picture's own copies too", () => {
         const box = `<path d="M100 100H190V190Z" stroke="#333"/>`;
         const star = `<path d="M400 100 440 190 350 130Z" stroke="green"/>`;
