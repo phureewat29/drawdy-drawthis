@@ -71,10 +71,10 @@ section { display: flex; flex-direction: column; gap: var(--dd-space-12, 12px); 
     font-size: 10px; line-height: 14px; font-variant-numeric: tabular-nums;
     scrollbar-width: thin; scrollbar-color: var(--dd-border-strong, rgba(0,0,0,.16)) transparent;
 }
-/* Wrapped lines hang under the time, so each line starts clear. */
-.ln { padding-left: 2ch; text-indent: -2ch; overflow-wrap: anywhere; }
+/* One row a line; a rare long one ends in an ellipsis, whole on hover. */
+.ln { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ln .t { color: var(--dd-text-tertiary, #999); margin-right: 1ch; }
-.ln .k { display: inline-block; min-width: 5ch; margin-right: 1ch; text-indent: 0; color: var(--kind); }
+.ln .k { display: inline-block; min-width: 5ch; margin-right: 1ch; color: var(--kind); }
 /* Each kind's tag, mixed toward the text colour so it reads on light and dark boards alike. */
 .ln.model { --kind: color-mix(in oklab, var(--dd-accent-text, #6366f1) 70%, var(--dd-text-primary, #111)); }
 .ln.svg { --kind: var(--dd-text-tertiary, #999); }

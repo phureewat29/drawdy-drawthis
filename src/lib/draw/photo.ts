@@ -129,7 +129,8 @@ const BUDGET = { footprint: 600, background: 150 } as const;
  * in the photo to tell. A closed polyline of up to `sides` corners is told
  * side by side, so a box keeps the sides the photo has. Only plain paper
  * or a whiteboard can tell: a background past `plain` (OKLab, as INK.min)
- * is too busy to.
+ * is too busy to. Ink where the word reader read letters is no line's
+ * (see WRITING), and a line is judged by its length off the letters.
  */
 const SUPPORT = { reach: 0.006, min: 3, across: 2, gap: 2, samples: 160, keep: 0.25, short: 2, visible: 0.25, sides: 6, plain: 0.1 } as const;
 
@@ -141,9 +142,31 @@ const SUPPORT = { reach: 0.006, min: 3, across: 2, gap: 2, samples: 160, keep: 0
  * wider across than `across` of the mark's thickness. Its outline is then
  * judged like any line. A fill must cover `inside` photo pixels away from
  * its edge to tell, and less of the drawing than a light fill that may be
- * the surface (SURFACE.paper in plan.ts).
+ * the surface (SURFACE.paper in plan.ts). Read letters are no part of a
+ * fill's inside, and their ink is none of its own (see WRITING).
+ *
+ * A solid mark too small for that is there or not at all. One up to
+ * `compact` reaches long (see SUPPORT) has a shape of its own, a dot or an
+ * arrowhead, and the photo must show that shape: it goes unless `fit` of
+ * its own pixels are inked with the mark moved by up to a reach. Lines the
+ * mark only lies across never ink that much: in one drawing the model
+ * stamped 105 made-up blocks, and the drawing under the ones it had put on
+ * ink filled 0.2 to 0.7 of each, most under 0.6, where real dots filled
+ * all but two. A longer mark is a line drawn as a band, which bends off
+ * the photo's: it goes if the ink in it and within reach of it comes to
+ * under `solid` of its size.
  */
-const OUTLINE = { empty: 0.25, solid: 0.7, edge: 0.5, across: 0.5, inside: 12 } as const;
+const OUTLINE = { empty: 0.25, solid: 0.7, edge: 0.5, across: 0.5, inside: 12, compact: 4, fit: 0.6 } as const;
+
+/**
+ * What the model draws on letters the word reader read writes them again,
+ * as a label does already: a row of bars or blocks for a line of words, the
+ * letters as pen strokes. A line with `line` of its length on read letters
+ * is such writing, and so is a solid mark with `mark` of its inside there.
+ * A shape with `shape` of its lines so is writing all through: what is left
+ * of a scribbled word is no drawing.
+ */
+const WRITING = { line: 0.75, mark: 0.5, shape: 2 / 3 } as const;
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
@@ -371,14 +394,32 @@ const closedPath = (ring: readonly Point[]) => [...ring, ring[0]];
 /**
  * A reader for `photo`, which fills the drawing's area (`drawing`, on the
  * board): primitives in board coordinates map onto it point for point.
+ * `writing` rings where the word reader read letters, on the board: the
+ * photo's ink there is a label's, and bears out no line (see SUPPORT).
  */
-export const createPhotoInk = (photo: Photo, drawing: Rect): PhotoInk => {
+export const createPhotoInk = (photo: Photo, drawing: Rect, writing: readonly (readonly Point[])[] = []): PhotoInk => {
     const { width, height, data } = photo;
     const linear = Float32Array.from({ length: 256 }, (_, i) => toLinear(i));
     const [sx, sy] = [width / drawing.width, height / drawing.height];
     const scale = Math.sqrt(sx * sy);
     const unit = pictureUnit(drawing);
     const toPixel = (p: Point): Point => [(p[0] - drawing.x) * sx, (p[1] - drawing.y) * sy];
+    // 1 for each pixel inside `writing`.
+    const written = new Uint8Array(width * height);
+    const isWritten = (x: number, y: number) => {
+        const [xi, yi] = [Math.floor(x), Math.floor(y)];
+        return xi >= 0 && yi >= 0 && xi < width && yi < height && written[yi * width + xi] === 1;
+    };
+    for (const ring of writing.map((r) => r.map(toPixel))) {
+        const box = boundsOf(ring);
+        if (!box) continue;
+        const index = indexRings([ring]);
+        for (let y = Math.max(0, Math.floor(box.y)); y < Math.min(height, box.y + box.height); y++) {
+            for (let x = Math.max(0, Math.floor(box.x)); x < Math.min(width, box.x + box.width); x++) {
+                if (index.inside([x + 0.5, y + 0.5])) written[y * width + x] = 1;
+            }
+        }
+    }
 
     // Which reading last took each pixel, so a pixel counts once, and never
     // as both ink and background: a reading's footprint is marked `mark`,
@@ -561,7 +602,7 @@ export const createPhotoInk = (photo: Photo, drawing: Rect): PhotoInk => {
         const ground = plainGround(paths, band + across);
         if (!ground) return null;
         const distanceAt = distanceOn(ground);
-        const inkAt = (x: number, y: number) => distanceAt(x, y) > ground.threshold;
+        const inkAt = (x: number, y: number) => distanceAt(x, y) > ground.threshold && !isWritten(x, y);
         /** How many pixels of ink follow offset `d` along the normal, going `way`. */
         const runFrom = (x: number, y: number, nx: number, ny: number, d: number, way: number) => {
             let k = 0;
@@ -586,6 +627,8 @@ export const createPhotoInk = (photo: Photo, drawing: Rect): PhotoInk => {
             const step = Math.max(1, pathLength(path) / SUPPORT.samples);
             const hits: boolean[] = [];
             walk(path, step, (x, y, nx, ny) => {
+                // On read letters there is no telling the line's ink from theirs.
+                if (isWritten(x, y)) return;
                 // Out from the line, nearest first: ink that runs along it, not
                 // across it, as a line crossing this one or a letter does. Ink
                 // wider across still counts if it also runs on along the line:
@@ -614,15 +657,44 @@ export const createPhotoInk = (photo: Photo, drawing: Rect): PhotoInk => {
             });
             const tail = hits.length - last - 1;
             if (last >= 0 && tail <= span / 2) inked += tail;
-            return inked / hits.length;
+            return hits.length > 0 ? inked / hits.length : 0;
         });
     };
 
-    /** The share of a shape's inside (`rings`, photo pixels), away from its edge, that is ink in the photo; null where the photo can't tell. */
+    /** The share of a path's length (photo pixels) that lies on read letters. */
+    const writtenAlong = (path: readonly Point[]): number => {
+        let [on, all] = [0, 0];
+        walk(path, 1, (x, y) => {
+            all++;
+            if (isWritten(x, y)) on++;
+        });
+        return on / all;
+    };
+
+    /** The share of a shape's inside (`rings`, photo pixels) that lies on read letters. */
+    const writtenInside = (rings: readonly (readonly Point[])[]): number => {
+        const box = boundsOf(rings.flat());
+        if (!box) return 0;
+        const index = indexRings(rings);
+        let [on, all] = [0, 0];
+        for (let y = Math.floor(box.y) + 0.5; y <= box.y + box.height; y++) {
+            for (let x = Math.floor(box.x) + 0.5; x <= box.x + box.width; x++) {
+                if (!index.inside([x, y])) continue;
+                all++;
+                if (isWritten(x, y)) on++;
+            }
+        }
+        return all > 0 ? on / all : 0;
+    };
+
+    /**
+     * The share of a shape's inside (`rings`, photo pixels) that is ink in
+     * the photo, away from its edge, where the photo's own outline would be,
+     * and off read letters; null where the photo can't tell.
+     */
     const inkInside = (rings: readonly (readonly Point[])[]): number | null => {
         const box = boundsOf(rings.flat());
         if (!box) return null;
-        // Away from the edge, where the photo's own outline would be.
         const inset = LINE.slack + reach / 2;
         const index = indexRings(rings, inset);
         const ground = plainGround(rings.map(closedPath), FILL_GAP + reach, index);
@@ -632,12 +704,81 @@ export const createPhotoInk = (photo: Photo, drawing: Rect): PhotoInk => {
         let [looked, inked] = [0, 0];
         for (let y = box.y + stride / 2; y <= box.y + box.height; y += stride) {
             for (let x = box.x + stride / 2; x <= box.x + box.width; x += stride) {
-                if (!index.inside([x, y]) || index.near([x, y])) continue;
+                if (!index.inside([x, y]) || index.near([x, y]) || isWritten(x, y)) continue;
                 looked++;
                 if (distanceAt(x, y) > ground.threshold) inked++;
             }
         }
         return looked >= OUTLINE.inside ? inked / looked : null;
+    };
+
+    /** Whether a pixel within reach of a small shape (`rings`, photo pixels) is ink, read letters aside; null where the photo can't tell. */
+    const inkNear = (rings: readonly (readonly Point[])[], index: RingIndex) => {
+        // The background lies past where ink would count.
+        const ground = plainGround(rings.map(closedPath), FILL_GAP + 2 * reach, index);
+        if (!ground) return null;
+        const distanceAt = distanceOn(ground);
+        return (x: number, y: number) => distanceAt(x, y) > ground.threshold && !isWritten(x, y);
+    };
+
+    /**
+     * The ink in a shape (`rings`, photo pixels, `size` in area) and within
+     * reach of it, as a share of its size; null where the photo can't tell.
+     */
+    const inkAbout = (rings: readonly (readonly Point[])[], box: Rect, size: number): number | null => {
+        const index = indexRings(rings, reach);
+        const isInk = inkNear(rings, index);
+        if (!isInk) return null;
+        let inked = 0;
+        for (let y = Math.floor(box.y - reach) + 0.5; y <= box.y + box.height + reach; y++) {
+            for (let x = Math.floor(box.x - reach) + 0.5; x <= box.x + box.width + reach; x++) {
+                if ((index.inside([x, y]) || index.near([x, y])) && isInk(x, y)) inked++;
+            }
+        }
+        return inked / size;
+    };
+
+    /**
+     * The most of a shape's own pixels (`rings`, photo pixels) that are ink
+     * with the shape moved by up to a reach; null where the photo can't tell.
+     */
+    const inkFit = (rings: readonly (readonly Point[])[], box: Rect): number | null => {
+        const index = indexRings(rings, reach);
+        const isInk = inkNear(rings, index);
+        if (!isInk) return null;
+        // A window on the photo a reach past the shape's box, and the shape's own pixels in it.
+        const by = Math.floor(reach);
+        const [left, top] = [Math.floor(box.x) - by, Math.floor(box.y) - by];
+        const [wide, tall] = [Math.ceil(box.width) + 2 * by + 1, Math.ceil(box.height) + 2 * by + 1];
+        const inked = new Uint8Array(wide * tall);
+        const own: number[] = [];
+        for (let y = 0; y < tall; y++) {
+            for (let x = 0; x < wide; x++) {
+                const [px, py] = [left + x + 0.5, top + y + 0.5];
+                if (isInk(px, py)) inked[y * wide + x] = 1;
+                if (index.inside([px, py])) own.push(y * wide + x);
+            }
+        }
+        if (own.length === 0) return null;
+        let best = 0;
+        for (let dy = -by; dy <= by; dy++) {
+            for (let dx = -by; dx <= by; dx++) {
+                const moved = dy * wide + dx;
+                let sum = 0;
+                for (const at of own) sum += inked[at + moved];
+                best = Math.max(best, sum);
+            }
+        }
+        return best / own.length;
+    };
+
+    /** Whether the photo shows a solid mark too small to have an inside away from its edge (see OUTLINE); true where it can't tell. */
+    const showsSmall = (rings: readonly (readonly Point[])[], size: number) => {
+        const box = boundsOf(rings.flat());
+        if (!box) return true;
+        const compact = Math.max(box.width, box.height) <= OUTLINE.compact * reach;
+        const [inked, least] = compact ? [inkFit(rings, box), OUTLINE.fit] : [inkAbout(rings, box, size), OUTLINE.solid];
+        return inked === null || inked >= least;
     };
 
     /** A shape's closed polylines, as rings in photo pixels, and the area they enclose. */
@@ -647,25 +788,32 @@ export const createPhotoInk = (photo: Photo, drawing: Rect): PhotoInk => {
         return { lines, rings, size: Math.abs(rings.reduce((s, r) => s + signedArea(r), 0)) };
     };
 
-    /** The fill's outline, where the photo shows only that (see OUTLINE); null to keep the fill. */
-    const outlineOf = (shape: ShapePrimitive, fill: Paint, surface: string): ShapePrimitive | null => {
-        const { lines, rings, size } = ringsOf(shape);
-        if (size === 0 || size >= SURFACE.paper * width * height) return null;
+    /** What the photo shows of a fill (see OUTLINE): the fill, only its outline, or nothing; a solid mark on read letters is nothing too (see WRITING). */
+    const shownOf = (shape: ShapePrimitive, fill: Paint, surface: string): "fill" | "outline" | "nothing" => {
+        const { rings, size } = ringsOf(shape);
+        if (size === 0 || size >= SURFACE.paper * width * height) return "fill";
+        const mark = isMark(shape, fill, surface);
+        if (mark && writtenInside(rings) >= WRITING.mark) return "nothing";
         const inside = inkInside(rings);
-        if (inside === null) return null;
-        const line = shape.stroke ?? { paint: fill, width: unit, dash: "solid" as const };
-        if (inside >= OUTLINE.empty) {
-            if (inside >= OUTLINE.solid || !isMark(shape, fill, surface)) return null;
-            // Each ring is a line of its own, so none runs on into a hole or the shape's next part.
-            const edges = rings.map(closedPath);
-            const lengths = edges.map(pathLength);
-            const perimeter = lengths.reduce((s, l) => s + l, 0);
-            const shares = inkAlong(edges, line.width, OUTLINE.across * ((2 * size) / perimeter));
-            const inked = shares?.reduce((s, share, i) => s + share * lengths[i], 0) ?? 0;
-            if (inked < OUTLINE.edge * perimeter) return null;
-        }
-        return { ...shape, fill: null, stroke: line, outline: lines.map((l) => ({ ...l, closed: true })) };
+        if (inside === null) return !mark || showsSmall(rings, size) ? "fill" : "nothing";
+        if (inside < OUTLINE.empty) return "outline";
+        if (inside >= OUTLINE.solid || !mark) return "fill";
+        // Each ring is a line of its own, so none runs on into a hole or the shape's next part.
+        const edges = rings.map(closedPath);
+        const lengths = edges.map(pathLength);
+        const perimeter = lengths.reduce((s, l) => s + l, 0);
+        const shares = inkAlong(edges, shape.stroke?.width ?? unit, OUTLINE.across * ((2 * size) / perimeter));
+        const inked = shares?.reduce((s, share, i) => s + share * lengths[i], 0) ?? 0;
+        return inked < OUTLINE.edge * perimeter ? "fill" : "outline";
     };
+
+    /** A fill as its outline alone, in its own line or one of the fill's colour. */
+    const outlined = (shape: ShapePrimitive, fill: Paint): ShapePrimitive => ({
+        ...shape,
+        fill: null,
+        stroke: shape.stroke ?? { paint: fill, width: unit, dash: "solid" },
+        outline: ringsOf(shape).lines.map((l) => ({ ...l, closed: true })),
+    });
 
     /** A line's polylines, a closed one of few corners split into its sides, each with the index of its polyline. */
     const piecesOf = (outline: readonly Polyline[]) =>
@@ -681,9 +829,10 @@ export const createPhotoInk = (photo: Photo, drawing: Rect): PhotoInk => {
         if (!stroke || stroke.paint.alpha < MIN_ALPHA || difference(stroke.paint.color, WHITE_PAPER) < SUPPORT.visible) return shape;
         const pieces = piecesOf(shape.outline);
         const paths = pieces.map((piece) => piece.points.map(toPixel));
+        const writing = paths.map((path) => writtenAlong(path) >= WRITING.line);
+        if (writing.filter(Boolean).length >= WRITING.shape * pieces.length) return null;
         const support = inkAlong(paths, stroke.width);
-        if (!support) return shape;
-        const keep = pieces.map((_, i) => support[i] >= SUPPORT.keep);
+        const keep = pieces.map((_, i) => !writing[i] && (!support || support[i] >= SUPPORT.keep));
         if (keep.every(Boolean)) return shape;
         // A polyline with every piece kept stays whole.
         const whole = shape.outline.map((_, from) => pieces.every((piece, i) => piece.from !== from || keep[i]));
@@ -720,8 +869,9 @@ export const createPhotoInk = (photo: Photo, drawing: Rect): PhotoInk => {
         }
         // Only a fill drawn solid or hatched (see plan.ts) can be the wrong one; a kept fill keeps its edge too.
         if (fill.shaded || difference(over(fill.color, fill.alpha, surface), surface) < CONTRAST.tint) return primitive;
-        const outline = outlineOf(primitive, fill, surface);
-        return outline ? supported(outline) : primitive;
+        const shown = shownOf(primitive, fill, surface);
+        if (shown === "fill") return primitive;
+        return shown === "outline" ? supported(outlined(primitive, fill)) : null;
     };
 
     return { pensFor, check };

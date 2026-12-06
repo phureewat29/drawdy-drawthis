@@ -3,6 +3,7 @@ import { parse } from "../lib/guard.ts";
 import {
     downloadSize,
     MODEL,
+    READER,
     TRANSFORMERS,
     webviewToDriver,
     type DriverToWebview,
@@ -18,6 +19,7 @@ const START_TIMEOUT_MS = 20_000;
 
 const CONFIG: WebviewConfig = {
     model: MODEL,
+    reader: READER,
     transformers: TRANSFORMERS,
     downloadBytes: { fp16: downloadSize("fp16"), fp32: downloadSize("fp32") },
 };

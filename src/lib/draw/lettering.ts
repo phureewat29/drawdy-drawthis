@@ -11,6 +11,9 @@ import type { SketchEvent } from "./events.ts";
 import { boundsOf, segmentDistance, type Point, type Rect } from "./geometry.ts";
 import type { Ink, Label, Stroke } from "./plan.ts";
 
+/** Where a line of words is in the picture: its box's left and top, how wide it is, and its letters' size. */
+export type Place = Pick<Label, "x" | "y" | "width" | "fontSize" | "text">;
+
 /** Strokes a shape needs to look like writing: words take several, an arrowhead, a tick, a box or a cross one to three. */
 const MIN_STROKES = 4;
 /** Share of a shape's strokes that must be letter-sized: the rest may be a tail or a scribble through the words. */
@@ -38,6 +41,15 @@ const STRAIGHT = 0.1;
 const SPELLS = { across: 0.5, down: 0.25, letter: 1.5, share: 0.5 } as const;
 /** Letters or digits a label needs: one mark on a one-letter label may be the ring or box around it. */
 const MIN_LETTERS = 2;
+/**
+ * Small shapes that write a read line again. The reader's box is the
+ * handwriting's own, and the model draws some words a letter at a time,
+ * `strokes` or more to a letter: too few to look like writing alone. One
+ * or two such shapes on a line may be marks among its words, a tick and
+ * its box; a run of `run`, or a shape there that looks like writing, shows
+ * the word being written out, and the rest of it is on its way.
+ */
+const READ = { strokes: 2, run: 3 } as const;
 /** Elements a held shape waits for its label: the model writes a line's underline or box, then its text. */
 const WAIT = 3;
 /** Shapes held at once, about two lines of words written as strokes; past this the oldest is drawn, so a long run of marks still shows as it comes. */
@@ -46,11 +58,16 @@ const MAX_HELD = 8;
 /** What to do with a shape's strokes: draw them now, hold them for a label, or drop them as they spell one placed already. */
 export type Verdict = "draw" | "hold" | "drop";
 
+/** A verdict on a shape, with the ink of the shapes held before it that it shows to be writing too, which go. */
+export type Judgement = { verdict: Verdict; gone: readonly Ink[] };
+
 export type Lettering = {
     /** Judges a drawn shape's strokes; `inks` are their ink, kept to take back should a label drop them later. */
-    shape: (tag: string, strokes: readonly Stroke[], inks: readonly Ink[]) => Verdict;
+    shape: (tag: string, strokes: readonly Stroke[], inks: readonly Ink[]) => Judgement;
     /** A label where the picture writes it, `size` its font size there: the ink of the held strokes it spells, which go. */
-    label: (line: Label, size: number) => Ink[];
+    label: (line: Place, size: number) => Ink[];
+    /** The same for a line the word reader found, `line` being where its handwriting is (see READ). */
+    read: (line: Place, size: number) => Ink[];
     /** One more element went by: the held strokes that waited long enough, to draw now. */
     passed: () => Stroke[];
     /** Every held stroke, to draw now, as no more SVG is coming. */
@@ -103,7 +120,7 @@ export const looksLikeWriting = (strokes: readonly Stroke[], largest: number): b
  * of the strokes are its letters' size and lie on its letters (see SPELLS),
  * `size` being its font size where the picture writes it.
  */
-export const spells = (strokes: readonly Stroke[], line: Label, size: number): boolean => {
+export const spells = (strokes: readonly Stroke[], line: Place, size: number): boolean => {
     if ((line.text.match(/[\p{L}\p{N}]/gu) ?? []).length < MIN_LETTERS) return false;
     const middle = line.y + 0.55 * line.fontSize;
     const [left, right] = [line.x - SPELLS.across * size, line.x + line.width + SPELLS.across * size];
@@ -121,19 +138,24 @@ export const spells = (strokes: readonly Stroke[], line: Label, size: number): b
     return on >= SPELLS.share * ink && letters >= LETTER_SHARE * strokes.length;
 };
 
-type Held = { tag: string; strokes: readonly Stroke[]; inks: readonly Ink[]; waited: number };
+/** A line of words on the board; `rewritten` once strokes wrote it again: on a read line, small shapes that follow are more of its letters. */
+type Landed = { line: Place; size: number; read: boolean; rewritten: boolean };
+
+/** A shape that waits; `on` is the read line a small shape lies on, if that is why it waits (see READ). */
+type Held = { tag: string; strokes: readonly Stroke[]; inks: readonly Ink[]; waited: number; on?: Landed };
 
 /**
  * Watches the shapes and labels of a drawing on `drawing` for words written
  * twice. A shape that looks like writing (see `looksLikeWriting`) is held
  * until WAIT more elements go by, other such shapes not counted, as they
  * are the same line of writing; a label that lands on it in that time drops
- * it. One that spells a label placed already goes at once.
+ * it. One that spells a label placed already goes at once. Small shapes on
+ * a read line wait the same way, for more of their like (see READ).
  */
 export const createLettering = (drawing: Rect, emit?: (event: SketchEvent) => void): Lettering => {
     const largest = LETTER_LARGEST * Math.max(drawing.width, drawing.height);
     const held: Held[] = [];
-    const landed: { line: Label; size: number }[] = [];
+    const landed: Landed[] = [];
     /** Whether the last element was held, so it doesn't count as one going by. */
     let holding = false;
 
@@ -143,27 +165,35 @@ export const createLettering = (drawing: Rect, emit?: (event: SketchEvent) => vo
         return strokes;
     };
 
-    const shape = (tag: string, strokes: readonly Stroke[], inks: readonly Ink[]): Verdict => {
-        if (!looksLikeWriting(strokes, largest)) return "draw";
-        const spelled = landed.find((l) => spells(strokes, l.line, l.size));
-        if (spelled) {
-            emit?.({ kind: "spelled", text: spelled.line.text, strokes: strokes.length });
-            return "drop";
+    const shape = (tag: string, strokes: readonly Stroke[], inks: readonly Ink[]): Judgement => {
+        const writing = looksLikeWriting(strokes, largest);
+        const on = landed.find((l) => (writing || (l.read && strokes.length >= READ.strokes)) && spells(strokes, l.line, l.size));
+        // The small shapes that wait on the line are its letters too, once this one shows it is being written out.
+        const run = on ? held.filter((h) => h.on === on) : [];
+        if (on && (writing || on.rewritten || run.length + 1 >= READ.run)) {
+            on.rewritten = true;
+            for (const h of run) held.splice(held.indexOf(h), 1);
+            emit?.({ kind: "spelled", text: on.line.text, strokes: run.reduce((n, h) => n + h.strokes.length, strokes.length) });
+            return { verdict: "drop", gone: run.flatMap((h) => h.inks) };
         }
-        held.push({ tag, strokes, inks, waited: 0 });
+        if (!writing && !on) return { verdict: "draw", gone: [] };
+        held.push({ tag, strokes, inks, waited: 0, on });
         holding = true;
         emit?.({ kind: "held", tag, strokes: strokes.length });
-        return "hold";
+        return { verdict: "hold", gone: [] };
     };
 
-    const label = (line: Label, size: number): Ink[] => {
-        landed.push({ line, size });
-        const gone = held.filter((h) => spells(h.strokes, line, size));
-        if (gone.length === 0) return [];
-        for (const h of gone) held.splice(held.indexOf(h), 1);
-        emit?.({ kind: "spelled", text: line.text, strokes: gone.reduce((n, h) => n + h.strokes.length, 0) });
-        return gone.flatMap((h) => h.inks);
-    };
+    const land =
+        (read: boolean) =>
+        (line: Place, size: number): Ink[] => {
+            landed.push({ line, size, read, rewritten: false });
+            // A small shape waiting on a read line is that line's to judge.
+            const gone = held.filter((h) => !h.on && spells(h.strokes, line, size));
+            if (gone.length === 0) return [];
+            for (const h of gone) held.splice(held.indexOf(h), 1);
+            emit?.({ kind: "spelled", text: line.text, strokes: gone.reduce((n, h) => n + h.strokes.length, 0) });
+            return gone.flatMap((h) => h.inks);
+        };
 
     const passed = (): Stroke[] => {
         if (!holding) for (const h of held) h.waited++;
@@ -174,5 +204,5 @@ export const createLettering = (drawing: Rect, emit?: (event: SketchEvent) => vo
         return letGo(done);
     };
 
-    return { shape, label, passed, flush: () => letGo(held.splice(0)) };
+    return { shape, label: land(false), read: land(true), passed, flush: () => letGo(held.splice(0)) };
 };

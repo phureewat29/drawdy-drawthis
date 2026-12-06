@@ -1,9 +1,11 @@
 import { appIcon } from "../shared/app-icon.ts";
 import type { WebviewConfig } from "../shared/protocol.ts";
+import { createDepot } from "../webview/depot.ts";
 import { createEngine } from "../webview/engine.ts";
 import { webviewMain } from "../webview/main.ts";
 import { PANEL_CSS, panelBody } from "../webview/markup.ts";
 import { createPanel } from "../webview/panel.ts";
+import { createReader } from "../webview/reader.ts";
 
 /**
  * Makes a script safe to inline in <script>: nothing in it may close the
@@ -27,9 +29,11 @@ const inlineSafe = (js: string): string =>
 export const webviewScript = (config: WebviewConfig): string =>
     [
         "const importModule = (url) => import(url);",
+        `const createDepot = ${createDepot.toString()};`,
         `const createEngine = ${createEngine.toString()};`,
+        `const createReader = ${createReader.toString()};`,
         `const createPanel = ${createPanel.toString()};`,
-        `(${webviewMain.toString()})(${JSON.stringify(config)}, { createEngine, createPanel, importModule });`,
+        `(${webviewMain.toString()})(${JSON.stringify(config)}, { createDepot, createEngine, createReader, createPanel, importModule });`,
     ].join("\n");
 
 export const webviewHtml = (themeCss: string, config: WebviewConfig): string => `<!doctype html>

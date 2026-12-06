@@ -19,10 +19,15 @@ export type StoppingCriteria = { interrupt(): void; reset(): void; interrupted: 
 
 export type Streamer = unknown;
 
+/** Changes the scores of the next token, in place: `logits.data` holds one score for each token of the vocabulary. */
+export type LogitsProcessor = (ids: unknown, logits: { data: Float32Array }) => { data: Float32Array };
+
 export type GenerateOptions = Record<string, unknown> & {
     max_new_tokens: number;
     do_sample: boolean;
     temperature?: number;
+    /** Run in order on each token's scores, after the temperature is applied. */
+    logits_processor?: LogitsProcessor[];
     repetition_penalty?: number;
     streamer: Streamer;
     stopping_criteria: StoppingCriteria[];
@@ -34,6 +39,26 @@ export type Model = {
 };
 
 export type RawImage = { width: number; height: number };
+
+/** Numbers in a grid of `dims`, row by row. */
+export type Tensor = { dims: number[]; data: Float32Array };
+
+/** A plain ONNX model: tensors in by input name, tensors out by output name. */
+export type PlainModel = {
+    (inputs: Record<string, Tensor>): Promise<Record<string, Tensor>>;
+    dispose(): Promise<unknown>;
+};
+
+/** How to load one plain ONNX file as a model: `config` stands in for the config file it lacks. */
+export type PlainModelOptions = {
+    config: { model_type: "custom" };
+    revision: string;
+    /** The file's name without `.onnx`, in `subfolder` of the repo. */
+    model_file_name: string;
+    subfolder: string;
+    dtype: "fp32";
+    device: "webgpu";
+};
 
 /** What transformers.js expects of `env.customCache` (a Web Cache subset). */
 export type CustomCache = {
@@ -58,6 +83,8 @@ export type Transformers = {
     };
     AutoProcessor: { from_pretrained(id: string, options?: PretrainedOptions): Promise<Processor> };
     AutoModelForImageTextToText: { from_pretrained(id: string, options?: PretrainedOptions): Promise<Model> };
+    PreTrainedModel: { from_pretrained(id: string, options: PlainModelOptions): Promise<PlainModel> };
+    Tensor: new (type: "float32", data: Float32Array, dims: number[]) => Tensor;
     RawImage: new (data: Uint8ClampedArray, width: number, height: number, channels: number) => RawImage;
     TextStreamer: new (
         tokenizer: Tokenizer,

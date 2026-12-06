@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@jest/globals";
-import { createLoopGuard, resume } from "./loops.ts";
+import { createLoopGuard, NO_RETRIES, resume, retryAfter, type Retries } from "./loops.ts";
 
 /** Streams `svg` through a fresh guard a few characters at a time, as the model writes, until it finds a rut. */
 const watch = (svg: string, size = 7) => {
@@ -31,16 +31,31 @@ const STUCK =
     [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].map((i) => note(`note${i}`, "M0 133Q4 130 7 133V139H0V133")).join("");
 
 describe("loop guard", () => {
+    it("takes away the whole set of look-alike shapes the model was making up in <defs>, but only one named that way", () => {
+        // A font of blocks, as a model made for a whiteboard's numbers: a few of its own, then one over and over.
+        const glyph = (n: number, d: string) => `    <g id="number-${n}"><path d="${d}"/></g>\n`;
+        const own = ["M0 228H4V225H7V228H11V231H7V234H4V231H0Z", "M1 225H4V228H6V230H4V232H1V234H12V232H9V230H7V228H4V225Z", "M1 225H12V228H9V230H12V234H1V232H6V228H1Z"];
+        const font = own.map((d, i) => glyph(i + 1, d)).join("") + Array.from({ length: 10 }, (_, i) => glyph(i + 4, "M1 225H4V228H12V234H6V230H1Z")).join("");
+        const head = OPEN + `  <defs>\n` + gradient("paper", "#e8e9e3", "#e6e8e1") + `    <path id="tick" d="M0 0v6"/>\n`;
+        const { rut } = watch(head + font);
+        expect(rut?.kind).toBe("repeat");
+        expect(resume(head + font, rut!).drawn).toBe(head.trimEnd() + `\n  </defs>`);
+        // With no names to tell a set by, one copy stays.
+        const bare = font.replace(/ id="number-\d+"/g, "");
+        const kept = resume(head + bare, watch(head + bare).rut!).drawn;
+        expect(kept.split("M1 225H4V228H12V234H6V230H1Z")).toHaveLength(2);
+        expect(kept).toContain(own[2]);
+    });
+
     it("catches the model stuck in <defs>, and takes it out of there", () => {
         const { rut, fed } = watch(STUCK);
         expect(rut?.kind).toBe("repeat");
         // Caught at the 8th copy of the note, long before the 2½ minutes it once ran.
         expect(fed).toBeLessThan(STUCK.indexOf(`id="note11"`));
-        const next = resume(STUCK, rut!);
-        // One copy stays, the rest goes, and the model has to draw next.
-        expect(next).toContain(`id="note3"`);
-        expect(next).not.toContain(`id="note4"`);
-        expect(next.endsWith(`    </g>\n  </defs>`)).toBe(true);
+        const next = resume(STUCK, rut!).drawn;
+        // The whole set of notes goes, as the model would only stamp them; the gradients stay, and the model has to draw next.
+        expect(next).not.toContain(`id="note`);
+        expect(next.endsWith(`    </linearGradient>\n  </defs>`)).toBe(true);
         expect(watch(next + `\n  <rect width="1024" height="1024" fill="url(#paper)"/>`).rut).toBeNull();
     });
 
@@ -75,7 +90,7 @@ describe("loop guard", () => {
         // Two boxes the picture has, a star, then the star over and over.
         const svg = `<svg>\n  ${box}\n  <text x="1" y="2">hi</text>\n  ${box}\n  ${star}\n` + `  ${star}\n`.repeat(9) + `  <pa`;
         const { rut } = watch(svg);
-        const kept = resume(svg, rut!);
+        const kept = resume(svg, rut!).drawn;
         expect(kept.split(star)).toHaveLength(2);
         expect(kept.split(box)).toHaveLength(3);
         expect(svg.slice(rut!.at).startsWith(star)).toBe(true);
@@ -113,8 +128,42 @@ describe("loop guard", () => {
         const before = OPEN + `<path d="M760 400H820V428H760Z" fill="none" stroke="#e0c"/>\n`;
         const svg = before + `<path d="${dashes.join("")}`;
         const { rut, fed } = watch(svg);
-        expect(rut).toMatchObject({ kind: "runaway", at: before.length });
+        expect(rut).toMatchObject({ kind: "runaway", from: before.length });
         expect(fed - before.length).toBeLessThan(1600);
+        // The path is ended on a whole dash, where its ink last reached somewhere new: the model carries on after it.
+        const { drawn, rest } = resume(svg, rut!);
+        expect(drawn).toBe(before);
+        expect(rest).toMatch(/^<path d="(M\d+ 428 \d+ 428)+M\d+ 428 \d+ 428"\/>$/);
+        expect(rest.length).toBeGreaterThan(400);
+        expect(rest.length).toBeLessThan(1100);
+        expect(watch(drawn + rest + `\n<circle cx="700" cy="440" r="30"/>\n</svg>`).rut).toBeNull();
+    });
+
+    it("keeps as much of a tag that runs on somewhere new as a real one has, ended on a whole step", () => {
+        // A row of dots that walks on and on: each is new ink, so only its length tells.
+        const dots = (n: number) => Array.from({ length: n }, (_, i) => `${40 + (i % 180) * 5} ${300 + Math.floor(i / 180) * 6}`);
+        const path = OPEN + `<path stroke="#000" d="` + dots(400).map((at) => `M${at} ${at}`).join("");
+        const walked = watch(path).rut!;
+        expect(walked).toMatchObject({ kind: "runaway", from: OPEN.length });
+        expect(resume(path, walked).rest).toMatch(/^<path stroke="#000" d="(M\d+ \d+ \d+ \d+)+"\/>$/);
+        expect(resume(path, walked).rest.length).toBeGreaterThan(1400);
+        expect(resume(path, walked).rest.length).toBeLessThan(1510);
+        // One M and a row of points after it, as the model writes most lines: ended after a whole point.
+        const line = OPEN + `<path stroke="#000" d="M` + dots(700).join(" ");
+        expect(resume(line, watch(line).rut!).rest).toMatch(/^<path stroke="#000" d="M(\d+ \d+ )+\d+ \d+"\/>$/);
+        expect(resume(line, watch(line).rut!).rest.length).toBeGreaterThan(1400);
+        // A list of points ends after a whole pair.
+        const points = OPEN + `<polyline stroke="#000" points="` + dots(700).join(" ");
+        expect(resume(points, watch(points).rut!).rest).toMatch(/^<polyline stroke="#000" points="(\d+ \d+ )+\d+ \d+"\/>$/);
+    });
+
+    it("takes a tag without end whole when it is no shape's line, or draws nothing in <defs>", () => {
+        const title = OPEN + `<circle cx="5" cy="5" r="3"/>\n<g data-note="${"so on and ".repeat(400)}`;
+        expect(watch(title).rut).toMatchObject({ kind: "runaway", at: title.indexOf("<g"), from: title.indexOf("<g"), close: "" });
+        const hidden = OPEN + `  <defs>\n    <path id="a" d="M0 0H9"/>\n    <path id="b" d="${"M0 0 9 9".repeat(500)}`;
+        const rut = watch(hidden).rut!;
+        expect(rut).toMatchObject({ kind: "runaway", at: hidden.indexOf(`<path id="b"`), from: hidden.indexOf(`<path id="b"`) });
+        expect(resume(hidden, rut)).toEqual({ drawn: OPEN + `  <defs>\n    <path id="a" d="M0 0H9"/>\n  </defs>`, rest: "" });
     });
 
     it("lets a long tag run on while its line keeps going somewhere new", () => {
@@ -134,7 +183,7 @@ describe("loop guard", () => {
         const { rut, fed } = watch(svg);
         expect(rut?.kind).toBe("stall");
         expect(fed).toBeLessThan(OPEN.length + 16100);
-        const next = resume(svg, rut!);
+        const next = resume(svg, rut!).drawn;
         expect(next.endsWith(`    </linearGradient>\n  </defs>`)).toBe(true);
         // Out of <defs>, the model has its full allowance again.
         const guard = createLoopGuard();
@@ -185,7 +234,7 @@ describe("loop guard", () => {
         expect(fed).toBeLessThan(svg.indexOf(jittered(7)));
         // Cut back to just after the first.
         expect(svg.slice(rut!.at)).toMatch(/^<path id="divider-1"/);
-        const next = resume(svg, rut!);
+        const next = resume(svg, rut!).drawn;
         expect(next.split("divider-")).toHaveLength(2);
         expect(watch(next + `  </g>\n  <circle cx="700" cy="440" r="30"/>\n</svg>`).rut).toBeNull();
     });
@@ -280,7 +329,7 @@ describe("loop guard", () => {
         // Caught at the sixth copy.
         expect(fed).toBeLessThan(svg.indexOf(zigzag(620, 655)));
         expect(rut!.at).toBe(head.length + 2);
-        expect(resume(svg, rut!).endsWith(label + "  ")).toBe(true);
+        expect(resume(svg, rut!).drawn.endsWith(label + "  ")).toBe(true);
     });
 
     it("catches a heading scribbled in a couple of squiggles, and cuts before all of it", () => {
@@ -371,7 +420,7 @@ describe("loop guard", () => {
         expect(fed).toBeLessThan(svg.indexOf(`href="#number-1" x="271"`));
         // The heading goes whole, letters that were made with it; the page under it stays.
         expect(rut!.at).toBe(FONT.length);
-        expect(resume(svg, rut!).endsWith(`fill="#f6f6f6"/>\n  `)).toBe(true);
+        expect(resume(svg, rut!).drawn.endsWith(`fill="#f6f6f6"/>\n  `)).toBe(true);
     });
 
     const icons =
@@ -399,5 +448,27 @@ describe("loop guard", () => {
             uses("cloud", 3, (i) => `x="${100 + i * 300}" y="40"`) + uses("checkbox", 130, (i) => `x="${100 + (i % 20) * 30}" y="${100 + Math.floor(i / 20) * 30}"`) + uses("bird", 3, (i) => `x="${100 + i * 300}" y="900"`)],
     ])("leaves alone %s", (_, body) => {
         expect(watch(OPEN + `<g fill="none" stroke="#000">\n${icons}${body}\n</g>\n</svg>`).rut).toBeNull();
+    });
+});
+
+describe("counting retries", () => {
+    it("allows two running at one place, and starts again once the model gets past it", () => {
+        const first = retryAfter(NO_RETRIES, 1074);
+        expect(first).toEqual({ cuts: 1, tries: 1, at: 1074 });
+        const second = retryAfter(first!, 1168);
+        expect(second).toEqual({ cuts: 2, tries: 2, at: 1168 });
+        expect(retryAfter(second!, 1500)).toBeNull();
+        expect(retryAfter(second!, 9905)).toEqual({ cuts: 3, tries: 1, at: 9905 });
+    });
+
+    it("takes a first cut far into the SVG, or a cut further back than the last, for a first try or one more at the place", () => {
+        expect(retryAfter(NO_RETRIES, 16002)).toEqual({ cuts: 1, tries: 1, at: 16002 });
+        expect(retryAfter({ cuts: 1, tries: 1, at: 16002 }, 15800)).toEqual({ cuts: 2, tries: 2, at: 15800 });
+    });
+
+    it("stops after six cuts in all, however far apart", () => {
+        const six = [2000, 4000, 6000, 8000, 10000, 12000].reduce<Retries | null>((retries, at) => retries && retryAfter(retries, at), NO_RETRIES);
+        expect(six).toEqual({ cuts: 6, tries: 1, at: 12000 });
+        expect(retryAfter(six!, 14000)).toBeNull();
     });
 });

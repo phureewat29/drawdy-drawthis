@@ -17,8 +17,8 @@ export type GenerationRequest = {
     crop: Crop | null;
     /** SVG the model already wrote, to carry on from. */
     prefix: string;
-    /** 0 for a fresh start; each retry after a loop samples more freely. */
-    attempt: number;
+    /** Retries running at the place the model got stuck, 0 for a fresh start: each samples more freely. */
+    tries: number;
 };
 
 export type EngineClient = {
@@ -39,7 +39,7 @@ export type EngineClient = {
 const SILENCE_LIMIT_MS = 240_000;
 
 /** Messages that show the engine itself is alive (the panel's come from the same page). */
-const ENGINE_MESSAGES = new Set<WebviewToDriver["type"]>([
+export const ENGINE_MESSAGES = new Set<WebviewToDriver["type"]>([
     "engine-state",
     "gen-started",
     "svg",

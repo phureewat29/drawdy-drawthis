@@ -36,8 +36,10 @@ describe("the live feed", () => {
         expect(feed.hidden).toBe(true);
         send({ type: "feed", runId: "r1", lines: [line("first", 3200), { t: 65_400, kind: "board", text: "+3 strokes → 15 on the board" }] });
         expect(feed.hidden).toBe(false);
-        expect(rows()).toEqual(["0:03.2svgfirst", "1:05.4board+3 strokes → 15 on the board"]);
+        expect(rows()).toEqual(["0:03svgfirst", "1:05board+3 strokes → 15 on the board"]);
         expect(feed.lastElementChild!.className).toBe("ln board");
+        // The whole line on hover, for one too long for its row.
+        expect((feed.lastElementChild as HTMLElement).title).toBe("+3 strokes → 15 on the board");
     });
 
     it("stays once the drawing ends, and goes with Remove or the next drawing", () => {
@@ -51,7 +53,7 @@ describe("the live feed", () => {
         send({ type: "run", run: { ...RUN, id: "r2" } });
         send({ type: "feed", runId: "r2", lines: [line("from the second")] });
         expect(feed.hidden).toBe(false);
-        expect(rows()).toEqual(["0:01.2svgfrom the second"]);
+        expect(rows()).toEqual(["0:01svgfrom the second"]);
     });
 
     it("keeps the feed of a drawing that drew nothing, to show why", () => {
@@ -67,8 +69,8 @@ describe("the live feed", () => {
         send({ type: "run", run: RUN });
         for (let i = 0; i < 5; i++) send({ type: "feed", runId: "r1", lines: Array.from({ length: 100 }, (_, k) => line(`line ${i * 100 + k}`)) });
         expect(rows()).toHaveLength(200);
-        expect(rows()[0]).toBe("0:01.2svgline 300");
-        expect(rows().at(-1)).toBe("0:01.2svgline 499");
+        expect(rows()[0]).toBe("0:01svgline 300");
+        expect(rows().at(-1)).toBe("0:01svgline 499");
     });
 
     it("shows the model's words as text, never as markup", () => {

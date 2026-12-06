@@ -13,7 +13,19 @@
   so are marks too faint to see.
 - Leaves out lines the photo doesn't show, on plain paper or a whiteboard.
   A line the model draws twice goes down once, and words it writes both
-  as pen strokes and as text go down once, as text.
+  as pen strokes and as text go down once, as text. Bars, dots or blocks
+  it draws in place of words read from the photo are left out, and a small
+  solid mark must match the shape of the photo's ink.
+- Reads the photo's writing first, in a few seconds, with a word reader
+  of its own. Lines it is sure of go on the board at once, as text, where
+  the photo has them; the model writes the ones it doubts, where its
+  words are like the letters read there. Words nothing like them are left
+  out as made up, and so are words where the photo has no writing. A
+  doubtful line left without words is written at the end. A word with a letter the reader doubts is corrected on the
+  board when the model spells it the same but for that letter. Strokes
+  the model draws over a read word, a letter at a time, are left out.
+  Words beside a checkbox, a bullet or an arrow start after it, not on
+  it.
 - Text becomes handwriting text, sized so words don't overlap, with raised
   and lowered numbers written as x² or H₂O and CAD symbols such as ⌀. A
   note written over several lines keeps its lines and the space between
@@ -28,11 +40,12 @@
   keeps drawing over the same spot, even inside one long line, scribbles a
   line of text as one squiggle over and over, or writes on with nothing to
   draw, even copies of shapes it never made, it is set back to just before
-  to carry on, up to two times.
+  to carry on, up to two times at one place and six in all.
 - A simple panel: **Draw This!**, then **Stop** or **Remove**. Right-click a
   picture for **Extension → Draw This!**.
 - A live log under **Stop** shows each step of a drawing as it happens: the
   model loading and writing, each line and word it reads and what that
-  becomes, what it leaves out and why, and each batch it adds to the board.
-- Runs in your browser after a one-time download of about 2.5 GB, which
+  becomes, the lines of writing read from the photo, what it leaves out
+  and why, and each batch it adds to the board.
+- Runs in your browser after a one-time download of about 2.7 GB, which
   resumes if interrupted and can be removed from the panel.

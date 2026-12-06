@@ -391,7 +391,7 @@ describe("sketcher", () => {
         const whole = createSketcher(options).feed(SVG);
         const sketcher = createSketcher(options);
         const parts = [...SVG].map((ch) => sketcher.feed(ch));
-        expect({ strokes: parts.flatMap((p) => p.strokes), labels: parts.flatMap((p) => p.labels) }).toEqual(whole);
+        expect({ strokes: parts.flatMap((p) => p.strokes), labels: parts.flatMap((p) => p.labels), mended: [] }).toEqual(whole);
         expect(sketcher.elements()).toBe(3);
         expect(sketcher.finished()).toBe(true);
     });
@@ -704,7 +704,7 @@ describe("sketcher", () => {
         expect(sketcher.rut()).toBeNull();
         sketcher.feed(`<path d="M97 217`);
         for (let i = 0; i < 150; i++) sketcher.feed(`Q101 213 107 216L111 220`);
-        // The model picks up again where that tag began.
-        expect(sketcher.rut()).toMatchObject({ kind: "runaway", at: svg.length });
+        // The tag is ended where it went round, for the model to pick up after it.
+        expect(sketcher.rut()).toMatchObject({ kind: "runaway", from: svg.length, close: `"/>` });
     });
 });

@@ -216,8 +216,8 @@ export const createPanel = ({ post, document, downloadBytes }: PanelDeps): Panel
         feedRun = runId;
         feed.replaceChildren();
     };
-    /** m:ss.t since the drawing started. */
-    const stamp = (t: number) => `${Math.floor(t / 60000)}:${String(Math.floor(t / 1000) % 60).padStart(2, "0")}.${Math.floor(t / 100) % 10}`;
+    /** m:ss since the drawing started. */
+    const stamp = (t: number) => `${Math.floor(t / 60000)}:${String(Math.floor(t / 1000) % 60).padStart(2, "0")}`;
     const span = (className: string, text: string) => {
         const el = document.createElement("span");
         el.className = className;
@@ -231,6 +231,7 @@ export const createPanel = ({ post, document, downloadBytes }: PanelDeps): Panel
         for (const line of lines.slice(-FEED_LINES)) {
             const row = document.createElement("div");
             row.className = `ln ${line.kind}`;
+            row.title = line.text;
             // Text only, never markup: the words come from the model.
             row.append(span("t", stamp(line.t)), span("k", line.kind), line.text);
             rows.append(row);

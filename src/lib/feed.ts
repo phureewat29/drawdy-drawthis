@@ -25,27 +25,32 @@ export type FeedLine = { t: number; kind: FeedKind; text: string };
 export type RunEvent =
     /** The photo decoded for pen colours, at this size; null if it could not be read. */
     | { kind: "photo-read"; photo: Size | null }
+    /** The word reader set out to read the photo's words. */
+    | { kind: "reading-words" }
+    /** It read this many lines of writing; null if it failed. */
+    | { kind: "words-read"; lines: number | null }
     | { kind: "engine"; state: EngineState }
-    /** The picture as the model reads it: its size, scaled to `scaled` and centred on a grey square `side` wide. */
-    | { kind: "picture"; picture: Size; scaled: Size; side: number }
-    /** The model started writing, `prefix` characters in when it carries on after a cut. */
-    | { kind: "generating"; temperature: number; promptTokens: number | null; prefix: number }
+    /** The picture as the model reads it: its size, and the size it is scaled to. */
+    | { kind: "picture"; picture: Size; scaled: Size }
+    /** The model started writing, at `heat` at first when it carries on after a cut. */
+    | { kind: "generating"; temperature: number; heat: number | null; promptTokens: number | null }
     | { kind: "first-text"; ms: number }
-    /** Tokens and characters written so far, and tokens a second since the last report. */
-    | { kind: "progress"; tokens: number; chars: number; rate: number }
+    /** Characters written so far, and tokens a second since the last report. */
+    | { kind: "progress"; chars: number; rate: number }
     /** A new attempt's sketcher read the SVG kept from before the cut, `elements` elements already on the board. */
     | { kind: "caught-up"; chars: number; elements: number }
     | { kind: "stopping" }
-    /** The model finished or was stopped: its totals, and how long it wrote, from its first text. */
-    | { kind: "generated"; tokens: number; chars: number; ms: number; stopped: boolean }
-    | { kind: "retry"; attempt: number; of: number; at: number }
+    /** The model finished or was stopped: its tokens, and how long it wrote, from its first text. */
+    | { kind: "generated"; tokens: number; ms: number; stopped: boolean }
+    /** The model is set back to `at` to carry on: its `tries`th retry running at this place, of `of`. */
+    | { kind: "retry"; tries: number; of: number; at: number }
     | { kind: "batch"; strokes: number; labels: number; total: number }
-    | { kind: "summary"; phase: RunPhase; strokes: number; labels: number; elements: number; ms: number };
+    | { kind: "summary"; phase: RunPhase; strokes: number; labels: number };
 
 export type FeedEvent = SketchEvent | RunEvent;
 
-/** Words quoted from a label are cut to this many characters, so a long note doesn't fill the feed. */
-const QUOTE_CHARS = 28;
+/** Words quoted from a label are cut to this many characters, so the line still fits the panel. */
+const QUOTE_CHARS = 15;
 
 const grouped = (n: number) => Math.round(n).toLocaleString("en-US");
 /** One decimal, without a trailing ".0". */
@@ -66,45 +71,48 @@ const clock = (ms: number) => {
 
 /** What the planner made of a shape that is drawn. */
 const DRAWN_AS: Record<PlanHow, string> = {
-    solid: "solid",
-    hatch: "hatched",
-    wash: "pale fill, outlined",
-    edge: "big area, edge only",
-    surface: "surface, lines only",
-    setting: "setting",
-    ruling: "ruled line left out",
-    faint: "faint fill left out",
-    speck: "speck fill left out",
-    outside: "outside",
+    solid: " solid",
+    hatch: " hatched",
+    wash: " outlined",
+    edge: " edge only",
+    surface: " lines only",
+    setting: " setting",
+    ruling: " ruled line",
+    faint: " faint fill",
+    speck: " speck fill",
+    outside: " outside",
 };
 
-/** Why the planner left a shape or a line of text out. */
+/** Why the planner left a shape or a line of text out; a `skip` line says it is left out. */
 const LEFT_OUT: Record<PlanHow, string> = {
     solid: "nothing to draw",
     hatch: "nothing to draw",
     wash: "nothing to draw",
     edge: "nothing to draw",
-    surface: "the surface, left out",
-    setting: "off the sheet, left out",
-    ruling: "a ruled line, left out",
-    faint: "too faint, left out",
-    speck: "too small, left out",
-    outside: "outside the drawing, left out",
+    surface: "the surface",
+    setting: "off the sheet",
+    ruling: "a ruled line",
+    faint: "too faint",
+    speck: "too small",
+    outside: "outside the drawing",
 };
 
 const RUT: Record<Rut["kind"], string> = {
-    repeat: "copies of one",
-    redraw: "same spot drawn again,",
-    glyphs: "a row of one squiggle,",
-    runaway: "one tag without end",
-    stall: "writing with nothing drawn",
+    repeat: "copies of",
+    redraw: "redrawn",
+    glyphs: "squiggle row",
+    runaway: "endless tag",
+    stall: "nothing drawn",
 };
 
 /** Why a line of text was left out, by how it restates words already placed. */
 const RESTATED_WHY: Record<Extract<SketchEvent, { kind: "restated" }>["how"], string> = {
-    twin: "twice in one place, kept once",
-    copy: "written again smaller, left out",
-    over: "over earlier words, left out",
+    twin: "written twice",
+    copy: "again, smaller",
+    over: "over other words",
+    read: "read already",
+    unlike: "unlike the photo",
+    unseen: "no writing there",
 };
 
 const ENGINE_PRECISION = { fp16: "half precision", fp32: "full precision" } as const;
@@ -117,7 +125,7 @@ const engineLine = (state: EngineState): { kind: FeedKind; text: string } | null
             // A step just begun has no measure yet, whether it says null or 0.
             return { kind: "model", text: state.progress ? `${state.detail} ${percent(state.progress)}` : `${state.detail}…` };
         case "ready":
-            return { kind: "model", text: `model ready: ${ENGINE_PRECISION[state.precision]} on WebGPU, loaded in ${seconds(state.loadMs)}` };
+            return { kind: "model", text: `ready in ${seconds(state.loadMs)}, ${ENGINE_PRECISION[state.precision]}` };
         case "error":
             return { kind: "error", text: "the model failed to load" };
         case "unsupported":
@@ -127,94 +135,97 @@ const engineLine = (state: EngineState): { kind: FeedKind; text: string } | null
     }
 };
 
-const shapeLine = (e: Extract<SketchEvent, { kind: "shape" }>): { kind: FeedKind; text: string } => {
-    if (e.strokes === 0) return { kind: "skip", text: `${e.tag}: ${e.how ? LEFT_OUT[e.how] : "nothing to draw"}` };
-    const widths = e.widths && (e.widths[1] - e.widths[0] < 0.05 ? `w${short(e.widths[0])}` : `w${short(e.widths[0])}–${short(e.widths[1])}`);
-    const pens = e.pens.map(pen).join(" + ") + (e.photoPen ? " from photo" : "");
-    const how = e.how ? ` ${DRAWN_AS[e.how]}:` : "";
-    return { kind: "svg", text: `${e.tag} ${grouped(e.points)} pts →${how} ${plural(e.strokes, "stroke")} ${widths} ${pens}` };
-};
+const shapeLine = (e: Extract<SketchEvent, { kind: "shape" }>): { kind: FeedKind; text: string } =>
+    e.strokes === 0
+        ? { kind: "skip", text: `${e.tag}: ${e.how ? LEFT_OUT[e.how] : "nothing to draw"}` }
+        : { kind: "svg", text: `${e.tag} → ${plural(e.strokes, "stroke")}${e.how ? DRAWN_AS[e.how] : ""}, ${e.pens.map(pen).join("+")}` };
 
-const FIT = { kept: "", moved: " (moved to clear)", shrunk: " (shrunk to clear)", paragraph: " (under the line above)" } as const;
+const FIT = { kept: "", moved: " moved", shrunk: " shrunk", paragraph: " in paragraph" } as const;
 
-/** The line for an event, or null for one not worth a line (the engine going idle). */
+const PHOTO = {
+    dropped: "no ink in photo",
+    outline: "fill → outline, per photo",
+    trimmed: "inkless lines dropped",
+} as const satisfies Record<Extract<SketchEvent, { kind: "photo" }>["verdict"], string>;
+
+/**
+ * The line for an event, or null for one not worth a line (the engine going
+ * idle). The panel gives each line one row, about 32 characters after its
+ * time and kind, so the common lines say what happened in that many.
+ */
 export const formatEvent = (e: FeedEvent): { kind: FeedKind; text: string } | null => {
     switch (e.kind) {
         case "canvas":
-            return { kind: "svg", text: `<svg> ${size(e.canvas)}${e.picture ? `, picture ${size(e.picture)}` : ""} → ${size(e.board)} on the board` };
+            return { kind: "svg", text: `<svg> ${size(e.canvas)} → ${size(e.board)}` };
         case "styles":
-            return { kind: "svg", text: `<style> ${plural(e.rules, "rule")} so far` };
+            return { kind: "svg", text: `<style> ${plural(e.rules, "rule")}` };
         case "shape":
             return shapeLine(e);
         case "blank":
             return { kind: "skip", text: `${e.tag}: draws nothing` };
         case "label":
-            return { kind: "text", text: `${quote(e.text)} ${short(e.written)}px → label ${short(e.size)}px${FIT[e.fit]}` };
+            return { kind: "text", text: `${quote(e.text)} ${short(e.size)}px${FIT[e.fit]}` };
+        case "read":
+            return { kind: "text", text: `${quote(e.text)} read ${percent(e.sureness)}${FIT[e.fit]}` };
         case "unlabelled":
-            return { kind: "skip", text: `text ${quote(e.text)} ${e.how ? LEFT_OUT[e.how] : "left out"}` };
+            return { kind: "skip", text: `${quote(e.text)} ${e.how ? LEFT_OUT[e.how] : "left out"}` };
         case "photo":
-            return {
-                kind: "photo",
-                text:
-                    e.verdict === "dropped"
-                        ? `${e.tag}: no ink in the photo, dropped`
-                        : e.verdict === "outline"
-                          ? `${e.tag}: photo shows only its edge, fill → outline`
-                          : `${e.tag}: lines with no ink in the photo dropped`,
-            };
+            return { kind: "photo", text: `${e.tag}: ${PHOTO[e.verdict]}` };
         case "repeat":
-            return { kind: "skip", text: `${e.tag}: ${plural(e.strokes, "stroke")} on top of earlier ones, skipped` };
+            return { kind: "skip", text: `${e.tag}: ${plural(e.strokes, "stroke")} drawn already` };
         case "restated":
-            return { kind: "skip", text: `text ${quote(e.text)} ${RESTATED_WHY[e.how]}` };
+            return { kind: "skip", text: `${quote(e.text)} ${RESTATED_WHY[e.how]}` };
+        case "mended": {
+            // A mended word is as long as the one it stands in for, so the lines' words pair up.
+            const now = e.now.split(" ");
+            const words = e.was.split(" ").flatMap((was, i) => (was === now[i] ? [] : [`${quote(was)} → ${quote(now[i])}`]));
+            return { kind: "text", text: `mended ${words.join(", ")}` };
+        }
         case "held":
-            return { kind: "skip", text: `${e.tag}: ${plural(e.strokes, "stroke")} shaped like letters, held in case words land on them` };
+            return { kind: "skip", text: `${e.tag}: ${plural(e.strokes, "letter stroke")} held` };
         case "released":
-            return { kind: "svg", text: `${plural(e.strokes, "held stroke")} drawn: no words landed on them` };
+            return { kind: "svg", text: `${plural(e.strokes, "held stroke")} drawn, no words` };
         case "spelled":
-            return { kind: "skip", text: `${plural(e.strokes, "stroke")} under ${quote(e.text)} write its words again, left out` };
+            return { kind: "skip", text: `${quote(e.text)} as ${plural(e.strokes, "stroke")}` };
         case "sheet":
-            return { kind: "svg", text: `sheet found: ${percent(e.share)} of the drawing, what lies off it is left out` };
+            return { kind: "svg", text: `sheet: ${percent(e.share)} of the drawing` };
         case "rut":
-            return { kind: "loop", text: `${RUT[e.rut]}${e.tag ? ` <${e.tag}>` : ""}, cut at char ${grouped(e.at)}` };
+            return { kind: "loop", text: `${RUT[e.rut]}${e.tag ? ` <${e.tag}>` : ""}, ${e.short ? "ended" : "cut"} at ${grouped(e.at)}` };
         case "closed":
-            return { kind: "svg", text: `</svg> closed after ${plural(e.elements, "element")}` };
+            return { kind: "svg", text: `</svg> after ${plural(e.elements, "element")}` };
         case "photo-read":
-            return { kind: "photo", text: e.photo ? `photo ${size(e.photo)} read for pen colours` : "photo unreadable, pens keep the model's colours" };
+            return { kind: "photo", text: e.photo ? `photo ${size(e.photo)} for pen colours` : "photo unreadable, model's pens" };
+        case "reading-words":
+            return { kind: "text", text: "reading the photo's words…" };
+        case "words-read":
+            return e.lines === null ? { kind: "skip", text: "words not read" } : { kind: "text", text: `${plural(e.lines, "line")} of writing read` };
         case "engine":
             return engineLine(e.state);
         case "picture":
-            return { kind: "model", text: `picture ${size(e.picture)} → ${size(e.scaled)} on a ${e.side}² grey square` };
+            return { kind: "model", text: `picture ${size(e.picture)} → ${size(e.scaled)}` };
         case "generating":
             return {
                 kind: "model",
-                text:
-                    `writing at temperature ${short(e.temperature)}` +
-                    (e.promptTokens === null ? "" : `, prompt ${plural(e.promptTokens, "token")}`) +
-                    (e.prefix > 0 ? `, after ${plural(e.prefix, "char")} kept` : ""),
+                text: `temp ${e.heat === null ? "" : `${short(e.heat)}→`}${short(e.temperature)}${e.promptTokens === null ? "" : `, prompt ${grouped(e.promptTokens)} tok`}`,
             };
         case "first-text":
             return { kind: "model", text: `first SVG after ${seconds(e.ms)}` };
         case "progress":
-            return { kind: "model", text: `${plural(e.tokens, "token")}, ${plural(e.chars, "char")}, ${short(e.rate)} tok/s` };
+            return { kind: "model", text: `${plural(e.chars, "char")} at ${short(e.rate)} tok/s` };
         case "caught-up":
-            return { kind: "svg", text: `caught up: ${plural(e.chars, "char")} kept, ${plural(e.elements, "element")} already drawn` };
+            return { kind: "svg", text: `kept ${plural(e.chars, "char")}, ${plural(e.elements, "element")}` };
         case "stopping":
             return { kind: "model", text: "asked the model to stop" };
-        case "generated": {
-            const rate = e.ms > 0 ? `, ${short(e.tokens / (e.ms / 1000))} tok/s` : "";
-            return { kind: "model", text: `${e.stopped ? "stopped after" : "wrote"} ${plural(e.tokens, "token")}, ${plural(e.chars, "char")} in ${seconds(e.ms)}${rate}` };
-        }
+        case "generated":
+            return { kind: "model", text: `${e.stopped ? "stopped after" : "wrote"} ${grouped(e.tokens)} tok in ${clock(e.ms)}` };
         case "retry":
-            return { kind: "loop", text: `retry ${e.attempt} of ${e.of}, from char ${grouped(e.at)}` };
+            return { kind: "loop", text: `retry ${e.tries} of ${e.of} from ${grouped(e.at)}` };
         case "batch": {
             const added = [e.strokes > 0 ? `+${plural(e.strokes, "stroke")}` : "", e.labels > 0 ? `+${plural(e.labels, "label")}` : ""].filter(Boolean).join(" ");
-            return { kind: "board", text: `${added} → ${grouped(e.total)} on the board` };
+            return { kind: "board", text: `${added} → ${grouped(e.total)} in all` };
         }
         case "summary":
-            return {
-                kind: e.phase === "failed" ? "error" : "board",
-                text: `${e.phase}: ${plural(e.strokes, "stroke")}, ${plural(e.labels, "label")} from ${plural(e.elements, "element")} in ${clock(e.ms)}`,
-            };
+            return { kind: e.phase === "failed" ? "error" : "board", text: `${e.phase}: ${plural(e.strokes, "stroke")}, ${plural(e.labels, "label")}` };
     }
 };
 
@@ -229,7 +240,7 @@ const BURST = 6;
 const MAX_LOG = 5000;
 
 /** Events from the elements of the drawing, which can come many at once. */
-const BUSY = new Set<FeedEvent["kind"]>(["shape", "blank", "label", "unlabelled", "photo", "repeat", "restated", "held", "released"]);
+const BUSY = new Set<FeedEvent["kind"]>(["shape", "blank", "label", "read", "unlabelled", "photo", "repeat", "restated", "held", "released"]);
 
 export type Feed = {
     /** Stamps an event's line with the time since the drawing started; busy events past BURST are counted instead. */
@@ -241,45 +252,40 @@ export type Feed = {
 };
 
 /** Counts of the elements folded into one line, and what they became. */
-type Tally = { elements: Map<string, number>; strokes: number; labels: number; left: number };
+type Tally = { elements: number; strokes: number; labels: number; left: number };
 
 const tallyLine = (tally: Tally): string => {
-    const total = [...tally.elements.values()].reduce((a, b) => a + b, 0);
-    const parts = [...tally.elements].sort((a, b) => b[1] - a[1]).map(([tag, n]) => `${n} ${tag}`);
     const made = [
         tally.strokes > 0 ? plural(tally.strokes, "stroke") : "",
         tally.labels > 0 ? plural(tally.labels, "label") : "",
         tally.left > 0 ? `${grouped(tally.left)} left out` : "",
     ].filter(Boolean);
-    return `+${grouped(total)} more: ${parts.join(", ")}${made.length > 0 ? ` → ${made.join(", ")}` : ""}`;
+    return `+${grouped(tally.elements)} more: ${made.join(", ")}`;
 };
 
 /** Counts a busy event into the tally. */
 const count = (tally: Tally, e: FeedEvent) => {
-    const element = (tag: string) => tally.elements.set(tag, (tally.elements.get(tag) ?? 0) + 1);
     switch (e.kind) {
         case "shape":
-            element(e.tag);
+            tally.elements++;
             tally.strokes += e.strokes;
             if (e.strokes === 0) tally.left++;
             return;
         case "label":
-            element("text");
+        case "read":
+            tally.elements++;
             tally.labels++;
             return;
         case "unlabelled":
         case "restated":
-            element("text");
-            tally.left++;
-            return;
         case "blank":
-            element(e.tag);
+            tally.elements++;
             tally.left++;
             return;
         case "photo":
             // A shape the photo only trims or outlines is still drawn, and counted with its shape event.
             if (e.verdict !== "dropped") return;
-            element(e.tag);
+            tally.elements++;
             tally.left++;
             return;
         default:
@@ -323,7 +329,7 @@ export const createFeed = (startedAt: number, now: () => number = Date.now): Fee
             lastEngine = key;
         }
         if (BUSY.has(event.kind) && shown >= BURST) {
-            tally ??= { elements: new Map(), strokes: 0, labels: 0, left: 0 };
+            tally ??= { elements: 0, strokes: 0, labels: 0, left: 0 };
             count(tally, event);
             return;
         }
@@ -333,7 +339,7 @@ export const createFeed = (startedAt: number, now: () => number = Date.now): Fee
         add(line.kind, line.text);
     };
     const take = () => {
-        if (tally && tally.elements.size > 0) add("svg", tallyLine(tally));
+        if (tally && tally.elements > 0) add("svg", tallyLine(tally));
         tally = null;
         shown = 0;
         const fresh = log.slice(sent);
@@ -371,13 +377,12 @@ export const createMeter = (now: () => number = Date.now) => {
             if (at - last.at < RATE_EVERY_MS) return [];
             const rate = ((tokens - last.tokens) * 1000) / (at - last.at);
             last = { at, tokens };
-            return [{ kind: "progress", tokens, chars, rate }];
+            return [{ kind: "progress", chars, rate }];
         },
         /** The attempt's totals; `total` is the engine's own count of tokens. */
         done: (total: number, stopped: boolean): RunEvent => ({
             kind: "generated",
             tokens: Math.max(total, tokens),
-            chars,
             ms: first === null ? 0 : now() - first,
             stopped,
         }),

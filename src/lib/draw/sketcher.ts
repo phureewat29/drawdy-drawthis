@@ -7,15 +7,20 @@
 import { createSvgStream } from "../svg/document.ts";
 import { createSceneReader } from "../svg/scene.ts";
 import { canvasOf, fitViewBox, type Matrix, type ViewBox } from "../svg/transform.ts";
-import { lineEvents, photoEvent, shapeEvent, sizeOf, tagName, type SketchEvent } from "./events.ts";
+import type { Reading } from "../read/reading.ts";
+import { lineEvents, photoEvent, readEvent, shapeEvent, sizeOf, tagName, type SketchEvent } from "./events.ts";
 import type { Rect } from "./geometry.ts";
-import { createLettering, type Lettering } from "./lettering.ts";
+import { createLettering, type Judgement, type Lettering, type Place } from "./lettering.ts";
 import { createLoopGuard, type Rut } from "./loops.ts";
 import { createPhotoInk, type Photo, type PhotoInk } from "./photo.ts";
 import { createRepeats, type Repeats } from "./repeats.ts";
 import { clearOf, copies, followParagraph, inkOf, penUnit, planPrimitive, restates, sheetOf, surfaceOf, WHITE_PAPER, type BoardTheme, type Ink, type Label, type Plan, type PlanHow, type Sheet, type Stroke } from "./plan.ts";
+import { createWords, type Mend, type ReadText, type Words } from "./words.ts";
 
 export type { SketchEvent } from "./events.ts";
+
+/** The verdict on what is no shape for the lettering to judge. */
+const DRAWN: Judgement = { verdict: "draw", gone: [] };
 
 export type SketchOptions = {
     /** Where the drawing goes on the board; the SVG is fitted inside, centred. */
@@ -24,20 +29,36 @@ export type SketchOptions = {
     theme: BoardTheme;
     /** The picture itself, cropped as it shows: pens take its ink's colours where it shows them clearly. */
     photo?: Photo | null;
+    /** The picture's words as read before the drawing began: they stand over the model's own where the reader is sure (see `words.ts`). */
+    reading?: Reading | null;
     /** Hears what the sketcher reads and decides, as it happens (see SketchEvent), for the live feed. */
     onEvent?: (event: SketchEvent) => void;
 };
 
+/** What a stretch of the SVG puts on the board, and the read lines already there whose words it mends. */
+export type Sketch = Plan & { mended: Mend[] };
+
 export type Sketcher = {
-    feed: (chunk: string) => Plan;
+    feed: (chunk: string) => Sketch;
     /** The part of the frame the SVG's canvas covers, once its root tag has arrived. */
     drawing: () => Rect | null;
     /** Elements drawn so far. */
     elements: () => number;
     /** Where the model got stuck, if it did; once it is found, nothing from its cut on is drawn (see `createLoopGuard`). */
     rut: () => Rut | null;
-    /** The strokes held back to see whether a label lands on them (see `createLettering`), for when no more SVG is coming. */
+    /** The strokes held back to see whether a label lands on them (see `createLettering`), for when the model stops writing. */
     flush: () => Plan;
+    /** Whether the read lines have gone onto the board. */
+    wordsOn: () => boolean;
+    /**
+     * Brings a new sketcher to where the last attempt's stood. `kept` is the
+     * SVG kept from before the cut. All it draws is on the board already, and
+     * so are the read lines if `wordsOn`: they may have gone on at a shape
+     * the cut took away.
+     */
+    catchUp: (kept: string, wordsOn: boolean) => void;
+    /** What is left once the drawing is over: the held strokes, and the read lines not on the board yet. */
+    finish: () => Plan;
     /** Whether the SVG has ended. */
     finished: () => boolean;
 };
@@ -82,6 +103,8 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
     let repeats: Repeats | null = null;
     /** Shapes that look like writing, held until it is clear whether a label lands on them. */
     let lettering: Lettering | null = null;
+    /** The read lines, and which of them are on the board. */
+    let words: Words | null = null;
     let count = 0;
     /** What the picture is drawn on so far: its paper until it paints a surface of its own. */
     let surface = WHITE_PAPER;
@@ -101,11 +124,12 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
             rootMatrix,
             tolerance: TOLERANCE * penUnit(drawing),
         });
+        words = options.reading ? createWords(options.reading, drawing) : null;
         // The model's canvas is the whole picture, so the photo maps onto the drawing's area.
-        photoInk = options.photo ? createPhotoInk(options.photo, drawing) : null;
+        photoInk = options.photo ? createPhotoInk(options.photo, drawing, words?.letters()) : null;
         repeats = createRepeats(drawing);
         lettering = createLettering(drawing, emit);
-        emit?.({ kind: "canvas", canvas: sizeOf(whole), picture: canvas === whole ? null : sizeOf(canvas), board: sizeOf(drawing) });
+        emit?.({ kind: "canvas", canvas: sizeOf(whole), board: sizeOf(drawing) });
     });
 
     /** Labels placed so far, so the same words written twice in one place (a shadow, a slip) go down once. */
@@ -132,19 +156,78 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
     const isTwin = (label: Label) =>
         placed.some((p) => p.text === label.text && Math.hypot(p.x - label.x, p.y - label.y) < 0.5 * label.fontSize);
 
+    /** Whether the read lines have gone on: the sure ones written, the doubted ones' handwriting known. */
+    let wordsOn = false;
+    /** Each read line's label as placed and as the picture has it, by the line's place in the reading, to mend its words. */
+    const readLabels = new Map<number, { placed: Label; written: Label }>();
+    /** Gives a read line on the board its mended words, for labels to come to be checked against. */
+    const rewrite = ({ line, text }: Mend): Mend[] => {
+        const was = readLabels.get(line);
+        if (!was) return [];
+        const now = { placed: { ...was.placed, text }, written: { ...was.written, text } };
+        placed[placed.indexOf(was.placed)] = now.placed;
+        written[written.indexOf(was.written)] = now.written;
+        readLabels.set(line, now);
+        emit?.({ kind: "mended", was: was.placed.text, now: text });
+        return [{ line, text }];
+    };
+    /** Where a read line's handwriting is: its box, with letters of the size the line is written at. */
+    const handwritingOf = ({ text, box }: ReadText): Place => ({
+        text: text.text,
+        x: box.x,
+        // A label's letters have their middle 0.55 of their size below its top (see `spells`).
+        y: box.y + box.height / 2 - 0.55 * text.fontSize,
+        width: box.width,
+        fontSize: text.fontSize,
+    });
+
+    /** Read lines as labels on `area`: planned and cleared as the picture's own text is, with pens from the photo. */
+    const writeRead = (read: readonly ReadText[], area: Rect, held: Lettering): Label[] =>
+        read.flatMap((line) => {
+            const { text, box, sureness } = line;
+            let how: PlanHow | null = null;
+            const pens = photoInk?.pensFor(text, options.theme, surface);
+            const onHow = (said: PlanHow) => {
+                how ??= said;
+            };
+            const [label] = planPrimitive(text, count, { theme: options.theme, frame: area, surface, sheets, pens, onHow }).labels;
+            if (!label) {
+                emit?.({ kind: "unlabelled", text: text.text, how });
+                return [];
+            }
+            takeBack(held.read(handwritingOf(line), text.fontSize));
+            const [clear] = clearOf([label], placed, ink).map((cleared): Label => ({ ...cleared, read: line.line }));
+            // In the picture the line fills its handwriting's box, wider than the board's letters.
+            const asWritten = { ...label, x: box.x, width: box.width };
+            placed.push(clear);
+            written.push(asWritten);
+            readLabels.set(line.line, { placed: clear, written: asWritten });
+            emit?.(readEvent(label, clear, sureness));
+            return [clear];
+        });
+
+    /** Puts the read lines on: writes those the reader is sure of, and takes the doubted ones' handwriting for theirs, whoever writes them in the end. */
+    const readOn = (read: Words, area: Rect, held: Lettering): Label[] => {
+        wordsOn = true;
+        const labels = writeRead(read.sure(), area, held);
+        for (const line of read.doubted()) takeBack(held.read(handwritingOf(line), line.text.fontSize));
+        return labels;
+    };
+
     /** Characters fed so far, to find where a rut's cut falls in the chunk that shows it. */
     let fed = 0;
     /** Style rules and whether the SVG had ended, as last told to the listener. */
     let toldRules = 0;
     let toldClosed = false;
 
-    const feed = (chunk: string): Plan => {
+    const feed = (chunk: string): Sketch => {
         const strokes: Stroke[] = [];
         const labels: Label[] = [];
+        const mended: Mend[] = [];
         // What the model writes once stuck is cut away, so nothing from the cut on is drawn, however the text is chunked.
-        if (guard.rut()) return { strokes, labels };
+        if (guard.rut()) return { strokes, labels, mended };
         const rut = guard.feed(chunk);
-        if (rut) emit?.({ kind: "rut", rut: rut.kind, tag: tagName(rut.tag), at: rut.at });
+        if (rut) emit?.({ kind: "rut", rut: rut.kind, tag: tagName(rut.tag), at: rut.at, short: rut.from < rut.at });
         const text = rut ? chunk.slice(0, Math.max(0, rut.at - fed)) : chunk;
         fed += chunk.length;
         for (const node of stream.feed(text)) {
@@ -161,6 +244,8 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
             for (const found of primitives) {
                 // A surface is drawn against the one beneath it; what follows sits on it.
                 const [laid, sheet] = [surfaceOf(found, area, surface), sheetOf(found, area, surface)];
+                // Once the picture draws on its backdrop, the sheets are known, and the read lines go on them.
+                if (words && !wordsOn && !laid && !sheet) labels.push(...readOn(words, area, lettering));
                 // The photo may show a fill to be only an outline, and lines the model made up (see `photo.ts`).
                 // That only takes a fill or lines away, so what is left lays down no surface or sheet either.
                 const primitive = photoInk && !laid && !sheet ? photoInk.check(found, surface) : found;
@@ -184,12 +269,18 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
                     if (plan.labels.length === 0) emit?.({ kind: "unlabelled", text: primitive.text, how });
                 } else if (fresh.length > 0 || plan.strokes.length === 0) {
                     // A shape whose every stroke is drawn already is told of as a repeat only.
-                    emit?.(shapeEvent(node.name, primitive, how, fresh, pens));
+                    emit?.(shapeEvent(node.name, how, fresh));
                 }
                 if (fresh.length < plan.strokes.length) emit?.({ kind: "repeat", tag: node.name, strokes: plan.strokes.length - fresh.length });
                 for (const label of plan.labels) {
                     if (isTwin(label) || copies(label, written)) {
                         emit?.({ kind: "restated", text: label.text, how: isTwin(label) ? "twin" : "copy" });
+                        continue;
+                    }
+                    const judged = words?.judge(label);
+                    if (judged && !judged.keep) {
+                        emit?.({ kind: "restated", text: label.text, how: judged.why });
+                        mended.push(...judged.mended.flatMap(rewrite));
                         continue;
                     }
                     lines.push(label);
@@ -198,7 +289,8 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
             }
             const inks = made.map(inkOf);
             // Strokes shaped like letters may write a label's words again (see `lettering.ts`).
-            const verdict = made.length > 0 && lines.length === 0 ? lettering.shape(node.name, made, inks) : "draw";
+            const { verdict, gone } = made.length > 0 && lines.length === 0 ? lettering.shape(node.name, made, inks) : DRAWN;
+            takeBack(gone);
             if (verdict !== "drop") ink.push(...inks);
             if (verdict === "draw") strokes.push(...made);
             if (lines.length > 0) {
@@ -215,7 +307,7 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
                 placed.push(...clear);
                 written.push(...kept);
                 labels.push(...clear);
-                if (emit) lineEvents(lines, sizes, under, keep, clear, paragraph !== null).forEach((event) => emit(event));
+                if (emit) lineEvents(lines, under, keep, clear, paragraph !== null).forEach((event) => emit(event));
             }
             strokes.push(...lettering.passed());
             count++;
@@ -230,7 +322,20 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
             toldClosed = true;
             emit({ kind: "closed", elements: count });
         }
-        return { strokes, labels };
+        return { strokes, labels, mended };
+    };
+
+    const finish = (): Plan => {
+        const strokes = lettering?.flush() ?? [];
+        if (!words || !drawing || !lettering) return { strokes, labels: [] };
+        return { strokes, labels: writeRead([...words.sure(), ...words.rest()], drawing, lettering) };
+    };
+
+    const catchUp = (kept: string, read: boolean) => {
+        feed(kept);
+        // The last attempt drew or dropped every shape it kept, so those held here are on the board already.
+        lettering?.flush();
+        if (read && !wordsOn && words && drawing && lettering) readOn(words, drawing, lettering);
     };
 
     return {
@@ -239,6 +344,9 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
         elements: () => count,
         rut: guard.rut,
         flush: () => ({ strokes: lettering?.flush() ?? [], labels: [] }),
+        wordsOn: () => wordsOn,
+        catchUp,
+        finish,
         finished: () => stream.finished(),
     };
 };

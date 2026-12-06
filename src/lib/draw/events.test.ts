@@ -34,23 +34,17 @@ describe("sketcher events", () => {
                 `<rect x="300" y="450" width="200" height="100" fill="#d8e4f8"/>` +
                 `<text x="20" y="580" font-size="20">Step 1</text></svg>`
         );
-        expect(events[0]).toEqual({ kind: "canvas", canvas: { width: 600, height: 600 }, picture: null, board: { width: 600, height: 600 } });
+        expect(events[0]).toEqual({ kind: "canvas", canvas: { width: 600, height: 600 }, board: { width: 600, height: 600 } });
         const shapes = ofKind(events, "shape");
         expect(shapes.map((s) => s.how)).toEqual([null, "hatch", "solid", "wash"]);
-        expect(shapes[0]).toMatchObject({ tag: "path", points: 2, strokes: 1, pens: [ADAPTIVE_INK], photoPen: false });
-        // Hatching, finer than the outline around it.
+        expect(shapes[0]).toMatchObject({ tag: "path", strokes: 1, pens: [ADAPTIVE_INK] });
+        // Hatching, and the outline around it.
         expect(shapes[1].strokes).toBeGreaterThanOrEqual(2);
-        expect(shapes[1].widths![0]).toBeLessThan(shapes[1].widths![1]);
         const [label] = ofKind(events, "label");
-        expect(label).toMatchObject({ text: "Step 1", written: 20, fit: "kept" });
+        expect(label).toMatchObject({ text: "Step 1", fit: "kept" });
         expect(label.size).toBeLessThanOrEqual(20);
         expect(ofKind(events, "styles")).toEqual([{ kind: "styles", rules: 1 }]);
         expect(events.at(-1)).toEqual({ kind: "closed", elements: 5 });
-    });
-
-    it("tells the picture's part of a square canvas", () => {
-        const [canvas] = eventsOf(`<svg viewBox="0 0 1024 1024"></svg>`, { frame: { x: 0, y: 0, width: 600, height: 300 } });
-        expect(canvas).toEqual({ kind: "canvas", canvas: { width: 1024, height: 1024 }, picture: { width: 1024, height: 512 }, board: { width: 600, height: 300 } });
     });
 
     it("tells why shapes and text are left out", () => {
@@ -118,7 +112,7 @@ describe("sketcher events", () => {
             { kind: "photo", tag: "rect", verdict: "outline" },
         ]);
         // The model's blue over the photo's black marker takes the photo's pen.
-        expect(ofKind(events, "shape")[0]).toMatchObject({ pens: [ADAPTIVE_INK], photoPen: true });
+        expect(ofKind(events, "shape")[0]).toMatchObject({ pens: [ADAPTIVE_INK] });
     });
 
     it("draws the same with or without a listener", () => {
@@ -148,13 +142,13 @@ describe("event builders", () => {
     it("tells how each line of a text fit in, and which restate earlier words", () => {
         const lines = [label({ text: "a" }), label({ text: "b" }), label({ text: "c" }), label({ text: "d" })];
         const placed = [label({ text: "a" }), label({ text: "b", x: 4 }), label({ text: "d", fontSize: 8 })];
-        expect(lineEvents(lines, [12, 12, 12, 12], lines, [true, true, false, true], placed, false)).toEqual([
-            { kind: "label", text: "a", written: 12, size: 10, fit: "kept" },
-            { kind: "label", text: "b", written: 12, size: 10, fit: "moved" },
+        expect(lineEvents(lines, lines, [true, true, false, true], placed, false)).toEqual([
+            { kind: "label", text: "a", size: 10, fit: "kept" },
+            { kind: "label", text: "b", size: 10, fit: "moved" },
             { kind: "restated", text: "c", how: "over" },
-            { kind: "label", text: "d", written: 12, size: 8, fit: "shrunk" },
+            { kind: "label", text: "d", size: 8, fit: "shrunk" },
         ]);
-        expect(lineEvents([lines[0]], [12], [lines[0]], [true], [lines[0]], true)[0]).toMatchObject({ fit: "paragraph" });
+        expect(lineEvents([lines[0]], [lines[0]], [true], [lines[0]], true)[0]).toMatchObject({ fit: "paragraph" });
     });
 
     it("reads an element's name from its opening tag, and nothing else", () => {

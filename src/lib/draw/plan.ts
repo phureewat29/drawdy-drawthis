@@ -28,6 +28,7 @@ import { hatch } from "./hatch.ts";
 
 export { ADAPTIVE_INK, WHITE_PAPER, type BoardTheme } from "./color.ts";
 
+/** A freehand line on the board. */
 export type Stroke = { points: Point[]; color: string; width: number; opacity: number; dash: Dash };
 
 export type Label = {
@@ -47,6 +48,8 @@ export type Label = {
     modelColor: string;
     opacity: number;
     align: "left" | "center" | "right";
+    /** For a line written as the word reader read it, its place in the reading: its words may be mended later (see `words.ts`). */
+    read?: number;
 };
 
 /**
@@ -386,6 +389,12 @@ const strokeFrom = (points: Point[], paint: Paint, width: number, dash: Dash, op
     };
 };
 
+/** A stroke along a run of an outline or a line; null when it simplifies to a point. */
+const runStroke = (run: readonly Point[], paint: Paint, width: number, dash: Dash, options: PlanOptions): Stroke | null => {
+    const points = simplify(run, PEN.simplify * penUnit(options.frame));
+    return points.length < 2 ? null : strokeFrom(points, paint, width, dash, options);
+};
+
 const planShape = (shape: ShapePrimitive, index: number, options: PlanOptions): Stroke[] => {
     const { frame, surface } = options;
     const note = options.onHow ?? (() => {});
@@ -413,8 +422,8 @@ const planShape = (shape: ShapePrimitive, index: number, options: PlanOptions): 
             // A stroke of the shape's own draws its edge instead.
             if (stroke) return;
             for (const run of rings.flatMap(runs)) {
-                const points = simplify(run, PEN.simplify * u);
-                if (points.length >= 2) strokes.push(strokeFrom(points, fill, width, "solid", options));
+                const drawn = runStroke(run, fill, width, "solid", options);
+                if (drawn) strokes.push(drawn);
             }
         };
         const area = polylineArea(rings);
@@ -497,15 +506,13 @@ const planShape = (shape: ShapePrimitive, index: number, options: PlanOptions): 
 
     if (stroke) {
         const width = lineWidth(stroke.width, frame);
-        for (const line of shape.outline) {
-            if (!line.closed && isRuledLine(line.points, stroke.paint, options)) {
-                note("ruling");
-                continue;
-            }
+        const lines = shape.outline.filter((line) => line.closed || !isRuledLine(line.points, stroke.paint, options));
+        if (lines.length < shape.outline.length) note("ruling");
+        for (const line of lines) {
             const pts = line.closed && line.points.length > 2 ? [...line.points, line.points[0]] : line.points;
             for (const run of clipPolyline(pts, frame)) {
-                const points = simplify(run, PEN.simplify * u);
-                if (points.length >= 2) strokes.push(strokeFrom(points, stroke.paint, width, stroke.dash, options));
+                const drawn = runStroke(run, stroke.paint, width, stroke.dash, options);
+                if (drawn) strokes.push(drawn);
             }
         }
     }

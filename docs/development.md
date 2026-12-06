@@ -21,7 +21,7 @@ does and how to use it, see the [README](../README.md).
    whether drawdy.io may reach your local network; allow it, and allow the
    permissions Drawdy asks for when the panel first opens.
 2. **Set it up once.** Paste a picture onto the board, open the panel and
-   press **Download (2.5 GB)**. The files come from Hugging Face and jsDelivr
+   press **Download (2.7 GB)**. The files come from Hugging Face and jsDelivr
    and are kept in your browser for drawdy.io, so later reloads skip this
    step. Then select the picture and press **Draw This!**.
 3. **Check the marketplace build.** `npm run check` builds the bundle the way
@@ -34,9 +34,12 @@ does and how to use it, see the [README](../README.md).
    have the same extension id.
 5. **See what the model wrote.** Add a `debug` entry for Draw This! in the
    drawdy.io tab's DevTools console. From then on each drawing's SVG is kept
-   as `debug/svg`, and its live feed as `debug/feed`: an array of
-   `{ t, kind, text }` under `feed`, exactly as the panel showed it, with
-   `t` in milliseconds since the drawing started. Read them back the same
+   as `debug/svg`, what the model wrote from each cut on, when it got
+   stuck, as `debug/cuts`, what the word reader read as `debug/reading`
+   (the picture's size and each line's box, words, sureness and doubted
+   letters), and its live feed as `debug/feed`: an array of `{ t, kind, text }` under `feed`,
+   exactly as the panel showed it, with `t` in milliseconds since the
+   drawing started. Read them back the same
    way, or delete the entry when done:
 
    ```js
@@ -69,8 +72,13 @@ drawdy.io
 │                 ▲ messages, checked at runtime (src/shared/protocol.ts)
 │                 ▼
 └── Draw This! webview: sandboxed srcdoc iframe
-      panel UI + picture model on WebGPU (src/webview/)
+      panel UI + picture model and word reader on WebGPU (src/webview/)
 ```
+
+A drawing has two sources. The word reader reads the photo's lines of
+writing first, in a few seconds. The picture model then draws the photo as
+SVG, words included. The sketcher turns the SVG into strokes as it arrives
+and settles, line by line, whose words go on the board.
 
 **Model.** An image-to-SVG vision-language model: a vision encoder reads the
 picture as a 2048 × 2048 square, and a small mixture-of-experts decoder
@@ -79,6 +87,56 @@ pinned to a revision (see `MODEL` in `src/shared/protocol.ts`). On GPUs with
 `shader-f16` it loads half-precision weights (2.5 GB); elsewhere, full
 precision (3.5 GB). There is no WebAssembly fallback: a model this size is
 too slow without a GPU.
+
+**Word reader.** Two small models, Apache-2.0 licensed, as plain ONNX files
+on the same runtime, each pinned to a revision (see `READER` in
+`src/shared/protocol.ts`): a detector that marks where the writing is
+(62 MB) and a recogniser that names the letters along one line (77 MB).
+They come with the same one-time download, 139 MB in all. The webview
+only lays the picture out as each model reads it and hands back the
+answer (`src/webview/reader.ts`); the driver works out the lines and the
+words (`src/lib/read/`, `src/driver/reader-client.ts`), so that part is
+plain code under test:
+
+1. The driver asks where the writing is. The detector reads the picture
+   at its own size, scaled up when its short side has under 736 pixels
+   and down when its long side has over 2,000, and answers with a map: for each pixel, how likely it lies on
+   writing. `lines.ts` boxes each patch of likely pixels as one line,
+   with the detector's own reference settings. A box may lean.
+2. The driver asks what each line says. `strips.ts` lays every box out
+   as a level strip 48 pixels tall, 6 strips to a batch, narrow ones
+   first; a box 1.5 times taller than wide or more is turned a quarter
+   turn, as writing along a graph's upright axis. The recogniser names a
+   letter or a blank at each step along a strip, and `letters.ts` spells
+   the line, averages how sure it was of each letter, notes the letters
+   it held under 90% likely (the ones it doubts), and keeps how far along
+   the line each letter was read.
+3. `reading.ts` tidies the lines. Lines under 50% sure go, and so do
+   drawn marks read as letters (arrows, boxes, ticks). A lone first letter
+   the reader doubts, of another script than the line's words, is such a
+   mark too: it spelt a checkbox before English words as α, and the words
+   were then written over the box. Sure lines (90% or
+   more) whose boxes overlap along one row become one line: the detector
+   may split "System design" in two. A lone letter or digit stays only
+   when it is sure and stands in a row with sure words, as the 2 of
+   "VER 2" does (`rows.ts` holds what a row is).
+4. Each line's box is then cut to its words. The detector boxes a
+   checkbox, a bullet or an arrow with the words beside it, and the
+   recogniser skips it or spells it as a mark; written from the box's
+   start, the words would land on the checkbox the model draws. On a
+   whiteboard photo's 88 lines of four letters or more, the first letter
+   was read 0.42 of the line's height in from the box's start for 82,
+   give or take a sixth of the height, and the last a quarter of it
+   short of the end for 81. So the box is cut to run from 0.42 of its
+   height before the first letter to 0.33 past the last, which leaves a
+   box of words alone much as it is, and never to less than a square.
+   The whole box still says what row a line is in.
+
+A board of 22 lines read in 3 seconds, one of 92 in 7. Both
+readers share one job queue in the webview, so the reader never runs
+while the model writes. A reading that fails, is stopped, or hears
+nothing from the webview for 2 minutes is given up, and the drawing goes
+on with the model's words alone.
 
 **Why the model lives in the webview.** Drawdy starts drivers from `blob:`
 URLs in an opaque frame, which get no WebGPU. Webviews are secure contexts
@@ -248,6 +306,18 @@ shapes are down within about 5.
    ink and its edge holds a thin line in the photo. Fills that cover 12%
    of the drawing or more, pale washes and surfaces stay as they are.
 
+   A solid mark with fewer than 12 photo pixels away from its edge has no
+   inside to judge: it is there or not at all. One up to four reaches long
+   (24 pixels at 1,024; a reach is defined below) has a shape of its own,
+   and the photo must show that shape: with the mark moved by up to a
+   reach, 60% of its own pixels are ink, or it goes. The model sometimes
+   stamps one made-up block over and over, 105 times in one drawing. The
+   lines under the blocks it had put on real drawing filled 0.2 to 0.7 of
+   each, most of them under 0.6, where real dots filled all but two. A
+   longer mark is a line drawn as a thin band, which bends off the photo's
+   line: it goes when the ink in it and within reach of it comes to less
+   than 70% of its size.
+
    Then each line, and each side of a box with up to six corners, needs ink
    along a quarter of its length, or it goes: the model sometimes adds tick
    marks, underlines or whole curves that the photo doesn't have. Ink
@@ -260,6 +330,17 @@ shapes are down within about 5.
    this way: it goes only if no ink lies near it at all. Text, lines paler
    than 0.25 from white in OKLab, and anything on a busy or coloured
    background stay. Without a photo, nothing changes.
+
+   Ink where the word reader read letters is writing, and bears out no
+   shape. The letters of a line the reader is at least 70% sure of fill
+   its box less 15% of its height all round. The model often draws a bar,
+   a dotted line or a row of blocks where a line of words is, and the
+   words' own ink would pass for it. So a line with three quarters of its
+   length on read letters goes, and so does a solid mark with half its
+   inside there. A shape with two thirds of its lines on letters is
+   writing all through, and what is left of it goes too. Any other line is
+   judged by its length off the letters: a box's side that crosses a
+   heading stays, and a line beside words gets no credit for their ink.
 
    The model sometimes draws the same curve three, five or ten times over.
    A stroke that lies within a quarter of its width of one already drawn
@@ -352,6 +433,63 @@ shapes are down within about 5.
    and a line written again sits less than 0.55 em from the one it
    repeats, so it is never taken for the next line of a paragraph.
 
+   **Whose words stand** (`words.ts`). The reader looks at each line on
+   its own: it seldom skips a word or makes one up, and it knows how sure
+   it is, though it may get a letter wrong. The model writes fluently but
+   leaves words out and makes others up. So:
+
+   - A line the reader is sure of (90%) is written as read, where the
+     photo has it, as soon as the model draws its first shape that is not
+     the paper or board. Its letters are 0.62 of its box's height, and it
+     starts 0.15 of that height in from the box's ends, where the model
+     puts the same words.
+   - A label of the model's is left out where a line stands as read: when
+     half its width or more lies on such lines, or when it says such a
+     line's words again within 1.5 line heights of it (the model often
+     writes a line a row off).
+   - A label of four letters and digits or more is left out where the
+     reader found no writing at all, not even a box it could not read
+     (the reading keeps those boxes as `unread`). The reader misses a
+     lone letter or number, but not a word. In the saved drawings of 14
+     photos the rule left out 14 labels, none of them on its board
+     ("Thursday", "July", "Control", "To increase the"). What the model
+     got right where the reader found nothing was a Y in a box and the
+     18, the ° and the .5 of a thermostat, all shorter. On the photo
+     with most of them, the share of the board's words that the photo
+     has rose by up to 2 points.
+   - On a line the reader doubts, the model's label stands and the
+     reader's line is dropped, if the two spell much the same: 55% of the
+     shorter one's letters and digits, set against the stretch of the
+     longer one most like it. A label less like the line is the model's
+     own words ("What is that" over "Can I trvst"). It is left out, and
+     the line waits for a label that fits, or for the end.
+   - A doubted line left without a label is written when the drawing
+     ends, if the reader is 70% sure or more. Below that it is mostly
+     ticks and arrows read as letters, and any label on it stands.
+   - In a line that stands, the reader may still doubt a letter. In lines
+     it was sure of, two in three of its wrong words had such a letter
+     ("Extermal", "dags"), and one in four of its right ones. The model's
+     label there, as it is left out, mends the word if it spells it the
+     same but for doubted letters: as long, the same letter wherever the
+     reader was sure, a letter or digit where it differs, with half the
+     word's letters and digits sure, and only one such spelling in the
+     label. The line is on the board by then, so the driver rewrites its
+     text there (`update-drawdy-elements`). A mended word is settled: no
+     later label changes it.
+
+   On three whiteboard photos of 230 to 280 words, three drawings of
+   each, the share of the photo's words that reach the board spelt right
+   rose from 70%, 59% and 47% with the model alone to 90%, 76% and 86%.
+   The share of the board's words that the photo has went from 83%, 71%
+   and 62% to 88%, 74% and 87%. The second photo is blurred. Mending
+   brought 2, 4 and 1 of those points, and changed no word for the worse.
+   Leaving out labels unlike a doubted line, over eleven drawings, took
+   away a sixth of the words the model made up (258 to 213) and a sixth
+   of the photo's words that were lost (230 to 191), and left an eighth
+   more misspelt (255 to 286): the reader's near miss where the model had
+   written a fluent wrong word. Any share from 50% to 65% scores within a
+   tenth of a point of 55%.
+
    The model also writes words twice: first as pen strokes shaped like
    letters, then as text on the same spot. On the board the strokes read
    as scribbles under the label, so `lettering.ts` leaves them out. A
@@ -375,6 +513,14 @@ shapes are down within about 5.
    label spells nothing, so both stay. On a page of marker notes this
    leaves out a heading and a box's title, each first written as 13 to 18
    strokes; boards with no words written twice draw just as before.
+
+   A read line is watched the same way, and more closely, since its box
+   is the handwriting's own. The model draws some words over it a letter
+   at a time, 2 or 3 strokes to a shape: too few to look like writing.
+   Such a shape on a read line waits as well. The third on one line, or
+   one there that looks like writing, shows the word being written out:
+   those that wait go, and so does each one after. One or two alone are
+   drawn once their wait is over, as a tick and its box are.
 7. The driver adds strokes in batches every 350 ms, grouped by one
    `groupId` and tagged in `meta.drawThis`. Each batch is one undo step.
 
@@ -422,9 +568,8 @@ signs of it:
   under about 1,500). Sooner, a shape's tag past 1,000 characters is looked
   at every 500: if its line has reached fewer than 4 new cells of the ink
   grid in the last 500 characters, the model is going over the same curve
-  in one path, and the tag is cut where it began. Real long tags, such as
-  a row of handwriting or a dotted line written as one path, reach 24 new
-  cells or more in every 500.
+  in one path. Real long tags, such as a row of handwriting or a dotted
+  line written as one path, reach 24 new cells or more in every 500.
 - **Nothing drawn.** It writes 16,000 characters with nothing drawn,
   counting from the last thing drawn or the end of `<defs>`. Photos of
   notes and plans stay under about 2,500, but a picture's `<defs>` can run
@@ -452,17 +597,48 @@ SVG drew a box four times and bare three times more, then went on to
 finish the board with a note and two lines of text that the cut lost.
 
 The driver then cuts the SVG back to just before the trouble and has the
-model carry on from there with that SVG as the start of its answer, 0.3
-hotter each time. After copies or the same spot drawn again, one copy
+model carry on from there with that SVG as the start of its answer. To
+leave the rut, the model samples 0.3 hotter on each retry running at one
+place, for its first 200 tokens, an element or two, then at 0.2 again. The heat used to last
+for the rest of the drawing, and it showed: every live drawing of one
+whiteboard looped while still in `<defs>`, so all of the board was drawn
+at 0.5, and one drawn at 0.8 from its 7,900th character on came out as
+scribbles. After copies or the same spot drawn again, one copy
 stays. A row of squiggles goes whole, with any small strokes just before it
 on the same line, so the model can write the words as text. After copies
 of shapes never made, the cut goes before the run of `<use>`s the first of
 them is in, which those that copy real shapes go with. A cut inside
-`<defs>` closes it, so the model has to draw next; when nothing gets drawn
+`<defs>` closes it, so the model has to draw next. After copies there,
+the whole set of shapes named alike but for a number goes
+(`number-1`, `number-2` and so on): the model was making up a font of
+blocks to stamp in place of writing. Six live drawings of one whiteboard
+stamped what a cut left of such a set 4 to 162 times, and none of those
+was a shape the photo has. When nothing gets drawn
 there, the cut goes before the first child that copies an earlier one, or
 else after the last whole child. When nothing gets drawn elsewhere, the cut
-goes back to just after the last thing drawn. After two retries it stops
-the drawing.
+goes back to just after the last thing drawn.
+
+An endless tag that holds a shape's line is not cut away but ended: cut
+back to the last whole step of its line before it went round (or to 1,500
+characters, as long as real tags get), and closed. The model then carries
+on after it. Set back to before the tag, it wrote the same tag again:
+three times running at one path of dots, which stopped that drawing with
+three sections of eight done. Ending the tag also keeps its sound start,
+which in another drawing was a chart's two axes. In `<defs>`, where a
+shape draws nothing, the tag goes whole.
+
+The driver stops the drawing at the third cut running at one place, or the
+seventh in all (`RETRY` in `loops.ts`). A cut is at the same place as the
+last when it falls less than 1,000 characters on from it: of the four gaps
+seen between cuts, one was 94 characters and the rest 6,000 or more. The
+count used to run for the whole drawing. One live drawing spent both
+retries in its first 1,200 characters and stopped at its next rut, with
+one section of eight drawn.
+
+A new attempt's sketcher reads the kept SVG to catch up, and draws none of
+it again. The read lines go on at the first shape drawn on the backdrop,
+which a cut may take away: the new sketcher is told they are on the board,
+or it would write them all a second time.
 
 **Placement.** The drawing gets the picture's size and goes to its right,
 top-aligned, with a gap of 8% of the picture's size. Anything in the way
@@ -480,13 +656,18 @@ it reads and decides through the `onEvent` hook in its options, with the
 event types in `src/lib/draw/events.ts`: the canvas; each shape, with its
 points, what the planner made of it, and its strokes, widths and pens;
 each label, with the size the picture writes it, the size it gets and
-whether it moved or shrank to clear its neighbours; what the photo, the
-repeat check and the check for restated words leave out; shapes held in
+whether it moved or shrank to clear its neighbours; each line written as
+the word reader read it, each label left out for one, as unlike one or
+where the photo has no writing, and each word mended; what the photo,
+the repeat check and the check for restated words leave out; shapes held in
 case a label writes their words again, and whether they were drawn or
-left out; the loop guard's cuts; and the end of the SVG. The planner tells the sketcher how it drew
+left out; a line cut where the model ran on with it; a line moved from
+through read words to under them; the loop guard's
+cuts; and the end of the SVG. The planner tells the sketcher how it drew
 each fill, or why it left a shape or a text out, through `onHow`
 (`PlanHow` in `plan.ts`). The driver (`run.ts`) adds the engine's side:
-the model loading, the picture as the model reads it, the temperature,
+the model loading, how many lines of writing the reader found, the
+picture as the model reads it, the temperature,
 the prompt's length, when the first text came, the speed every 3 seconds
 as text arrives, and the totals. It adds its own side too: retries, each
 batch it adds to the board, and the summary.
@@ -496,11 +677,14 @@ batch it adds to the board, and the summary.
 which the panel colours from the theme's tokens. All the wording lives
 there, tested in `feed.test.ts`. It builds lines only from the events'
 numbers and words, never from the engine's own messages, which can hold
-URLs and file names, so the feed never names the model. The driver stamps
+URLs and file names, so the feed never names a model. The driver stamps
 each line with the time since the drawing started and sends new lines
 with each progress report, at most every 300 ms. Past 6 lines of elements
-in one report, it counts the rest into one line ("+12 more: 9 path, 3
-text → 40 strokes"), so a burst never floods the panel. Without a hook
+in one report, it counts the rest into one line ("+12 more: 40 strokes,
+3 labels"), so a burst never floods the panel. The panel gives each line
+one row, which holds about 32 characters after the time and kind, so the
+common lines say what happened in that many (a test checks them); a rare
+longer one ends in an ellipsis and shows whole on hover. Without a hook
 the sketcher builds no events; with one, it does no work for each point,
 and a drawing takes under a millisecond longer in all. The panel keeps the
 newest 200 lines, and follows new ones unless you scroll up.
@@ -511,7 +695,9 @@ drawing as PNGs, with stroke counts and timings. Add `--theme light` as
 needed, and `--aspect 1.5` for a 3:2 source, so a square canvas is cut to
 the picture as on the board. Add `--photo source.jpg` to take pen colours
 from the source picture as the extension does; it shows on the left in
-place of the SVG and sets the aspect. On 87 sample outputs of the model, a
+place of the SVG and sets the aspect. Add `--reading reading.json`, a
+`debug/reading` saved from a drawing, to write the word reader's lines
+as the extension does. On 87 sample outputs of the model, a
 drawing takes a median of 4 ms to plan (35 ms at most) and needs a median
 of 330 strokes (2,400 at most). Reading the photo and checking the drawing
 against it adds 10 to 30 ms to a drawing (up to about 70 ms the first
@@ -523,7 +709,7 @@ writes.
 ```bash
 npm install
 npm run dev          # dev server with hot reload (see "Test locally")
-npm test             # Jest: SVG parsing, stroke planning, placement
+npm test             # Jest: SVG parsing, stroke planning, reading, placement
 npm run typecheck
 npm run build        # dist/a-drawthis.drawdyx
 npm run check        # reproduce the marketplace build
@@ -535,14 +721,18 @@ npm run render -- out a.svg b.svg   # preview SVG files as strokes
 ```
 src/
   index.ts             driver entry: activate / onEvent
-  driver/              selection, placement, drawing runs, model storage
-  webview/             panel and model engine: self-contained functions
-                       the driver serializes into the webview
+  driver/              selection, placement, drawing runs, the word
+                       reader's questions, model storage
+  webview/             panel, model engine and word reader: self-contained
+                       functions the driver serializes into the webview
   shared/              driver ⇄ webview protocol, icons
   lib/svg/             streaming SVG parser and scene reader
+  lib/read/            the word reader's lines, strips, letters and
+                       reading
   lib/draw/            stroke planning, hatching, geometry, elements,
-                       words written twice, the watch for a stuck model
-                       and the ink and letters it compares
+                       whose words stand, words written twice, lines run
+                       on, the watch for a stuck model and the ink and
+                       letters it compares
   lib/                 placement, the live feed's lines, fp and guard
                        helpers
 scripts/               marketplace check, preview server, icons, render
@@ -570,7 +760,7 @@ step.
 - Needs WebGPU (Chrome or Edge 113+ on a computer). Safari and Firefox run
   webviews on Drawdy's main thread, so drawing there would make the board
   stutter.
-- The first run downloads 2.5 GB (3.5 GB without `shader-f16`).
+- The first run downloads 2.7 GB (3.7 GB without `shader-f16`).
 - Fills are drawn as strokes: Drawdy's freehand strokes have no fill.
 - Colours are picked for the theme at the moment of drawing. Greys and
   blacks in drawings follow later theme changes; other colours do not.
@@ -580,17 +770,24 @@ step.
   whose colour the photo washes out almost to grey, as thin chart lines in
   a blurry photo can be.
 - The photo can drop a line the model made up only where no ink runs along
-  it. Tick marks through writing, or a zigzag beside a real chart line,
-  find ink there and stay. So do made-up fills that lie on real ink.
+  it. A zigzag beside a real chart line finds ink there and stays, and so
+  do tick marks through writing the word reader was unsure of. Made-up
+  fills that lie on real ink stay too, unless they are small and the ink
+  under them has another shape.
 - Rotated pictures are drawn unrotated, at their unrotated size.
 - Turned text is laid level, so long turned labels can overlap their
   neighbours.
 - Labels keep clear of strokes drawn before them, not after: a line the
   model draws later can still cross a word.
+- The word reader gets a letter wrong now and then, most often in
+  numbers ("8.5" for 18.5) and in small or blurred writing. A line it is
+  sure of is written as read all the same, unless the model spells the
+  word right but for a letter the reader doubted. It reads print and neat
+  handwriting; a scrawl it doubts is left to the model.
 - The model now and then misreads a word, leaves out a line, or writes
-  words as pen strokes rather than text. Strokes under a label go only
-  when 4 or more lie on its letters, so a stray letter or two can stay,
-  and words written only as strokes stay strokes.
+  words as pen strokes rather than text. Strokes under a label of the
+  model's go only when 4 or more lie on its letters, so a stray letter or
+  two can stay, and words neither reader wrote as text stay strokes.
 - A shape that looks like writing shows up a few elements late, while the
   sketcher waits to see whether the model writes its words as text too.
 - The model sometimes makes up a font of tiny shapes and writes numbers

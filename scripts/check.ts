@@ -171,7 +171,7 @@ try {
     else fail(`panel threw: ${errors.join("; ")}`);
     if (posted.includes("draw") && text.includes("Done · 128 strokes, 12 labels in 1:05")) pass("panel shows the drawing and sends Draw");
     else fail(`panel did not show the drawing or send Draw (posted: ${posted.join(", ")})`);
-    if (text.includes("0:03.2modelfirst SVG after 3.2 s")) pass("panel shows the drawing's live feed");
+    if (text.includes("0:03modelfirst SVG after 3.2 s")) pass("panel shows the drawing's live feed");
     else fail("panel did not show the drawing's live feed");
 } catch (err) {
     fail(`smoke test: ${err instanceof Error ? err.message : String(err)}`);

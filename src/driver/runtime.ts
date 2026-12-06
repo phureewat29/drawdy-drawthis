@@ -4,6 +4,7 @@ import { appIcon } from "../shared/app-icon.ts";
 import { createChannel } from "./channel.ts";
 import { createDdp, explain, protocolError } from "./ddp.ts";
 import { createEngineClient } from "./engine-client.ts";
+import { createReaderClient } from "./reader-client.ts";
 import { MENU } from "./menu.ts";
 import { createRunner } from "./run.ts";
 import { describeSelection } from "./source.ts";
@@ -41,11 +42,13 @@ export const createRuntime = (args: Parameters<DriverModule["activate"]>[0]): Ru
     const channel = createChannel({ ddp, styling: () => styling });
     const store = kvStore(ddp);
     const engine = createEngineClient({ channel, store });
+    const reader = createReaderClient({ channel });
     const notify = (text: string, tone: "info" | "success" | "error") => channel.post({ type: "notice", text, tone });
     const runner = createRunner({
         ddp,
         generateId: args.generateId,
         engine,
+        reader,
         report: (run) => channel.post({ type: "run", run }),
         feed: (runId, lines) => channel.post({ type: "feed", runId, lines }),
         notify,

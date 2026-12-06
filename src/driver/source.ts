@@ -1,5 +1,6 @@
 import { PHOTO_SIDE, type Photo } from "../lib/draw/photo.ts";
 import type { Rect } from "../lib/place.ts";
+import type { Size } from "../lib/read/lines.ts";
 import type { Crop, SelectionInfo } from "../shared/protocol.ts";
 import type { Ddp } from "./ddp.ts";
 
@@ -64,13 +65,17 @@ export const readSource = async (ddp: Ddp): Promise<Source | null> => {
     return { ids, rect, image: png, crop: null };
 };
 
+/** The source's pixels, and the size of the part of it that shows, in its own pixels. */
+export type Shown = { photo: Photo; picture: Size };
+
 /**
  * The source's pixels as the model sees them (cropped, flattened onto
  * white), at most PHOTO_SIDE on the long side, for pens to take the photo's
- * colours. Null where it doesn't decode here (an SVG, no OffscreenCanvas in
- * this runtime): the drawing then keeps the model's colours.
+ * colours, with the size they were scaled from. Null where it doesn't
+ * decode here (an SVG, no OffscreenCanvas in this runtime): the drawing
+ * then keeps the model's colours, and its words are not read apart.
  */
-export const readPhoto = async ({ image, crop }: Pick<Source, "image" | "crop">): Promise<Photo | null> => {
+export const readPhoto = async ({ image, crop }: Pick<Source, "image" | "crop">): Promise<Shown | null> => {
     if (typeof createImageBitmap !== "function" || typeof OffscreenCanvas !== "function") return null;
     try {
         const bitmap = await createImageBitmap(image);
@@ -87,7 +92,8 @@ export const readPhoto = async ({ image, crop }: Pick<Source, "image" | "crop">)
             ctx.fillRect(0, 0, width, height);
             ctx.imageSmoothingQuality = "high";
             ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, width, height);
-            return { width, height, data: ctx.getImageData(0, 0, width, height).data };
+            const photo = { width, height, data: ctx.getImageData(0, 0, width, height).data };
+            return { photo, picture: { width: Math.round(sw), height: Math.round(sh) } };
         } finally {
             bitmap.close();
         }

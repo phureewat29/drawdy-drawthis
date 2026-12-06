@@ -28,7 +28,12 @@ export type Rut = {
     tag: string | null;
     /** Where to cut the SVG: everything from here on goes. */
     at: number;
-    /** Closing tags to write after the cut when it falls inside `<defs>`, so the model leaves it and draws. */
+    /** Where the tag the cut falls in starts, for a tag cut short: it is drawn only once `close` ends it. `at` for a cut between tags. */
+    from: number;
+    /**
+     * What to write after the cut: the end of a tag cut short, or the closing
+     * tags when the cut falls inside `<defs>`, so the model leaves it and draws.
+     */
     close: string;
 };
 
@@ -58,9 +63,10 @@ const STALL = 16000;
 /**
  * Characters one tag may run to before it counts as a loop inside it, such
  * as one curve written over and over in a single path. Real tags stay under
- * about 1,500.
+ * about 1,500, which is as much of a longer one as is kept.
  */
 const RUNAWAY_TAG = 3000;
+const REAL_TAG = 1500;
 /**
  * A tag's line is watched from `from` characters on, as the model may be
  * going over it again and again: each `step` characters written after that
@@ -154,9 +160,10 @@ type Frame = {
     /** Once finished: what it is compared by, context and markup together. */
     key: string;
     numbers: number[];
-    /** For a container never drawn: where its last finished child ends, and where its first child that copies an earlier element starts. */
+    /** For a container never drawn: where its last finished child ends, where its first child that copies an earlier element starts, and its children so far. */
     lastChild: number;
     firstCopy: number;
+    made: Frame[];
     attrs: Record<string, string>;
     /** Every transform from the root down to it, its own included. */
     matrix: Matrix;
@@ -180,6 +187,28 @@ const closing = (open: Frame | null) => {
     let tags = "";
     for (let f = open; f?.hidden; f = f.parent) tags += `\n${"  ".repeat(f.depth)}</${f.name}>`;
     return tags;
+};
+
+/** An `id` less the number it ends in: one name for `number-1`, `number-2` and so on, or `note`, `note2`. */
+const stemOf = (id: string | undefined) => id?.replace(/[-_.]?\d+$/, "");
+
+/**
+ * Where the set of shapes that `cut` belongs to starts, in a container
+ * never drawn: the run of its children named alike but for a number, up
+ * to the one `cut` is or is in. Stuck in `<defs>`, the model is making up
+ * such a set, a font of blocks named `number-1` to `number-21`, to stamp
+ * in place of writing later: six live drawings of one whiteboard stamped
+ * the ones a cut left 4 to 162 times, and none was a shape the photo has.
+ * So the whole set goes. Elsewhere, or with no name, `cut` itself.
+ */
+const setStart = (cut: Frame): Frame => {
+    let top = cut;
+    while (top.parent?.hidden && top.parent.parent?.hidden) top = top.parent;
+    const [stem, made] = [stemOf(top.attrs.id), top.parent?.hidden ? top.parent.made : []];
+    if (stem === undefined) return cut;
+    let first = made.indexOf(top);
+    while (first > 0 && stemOf(made[first - 1].attrs.id) === stem) first--;
+    return first >= 0 ? made[first] : cut;
 };
 
 /** `copy`, or the outermost element around it that began after `after`, so a cut leaves no empty shell. */
@@ -218,8 +247,78 @@ const hrefOf = (attrs: Record<string, string>) => {
     return href?.startsWith("#") ? href.slice(1) : null;
 };
 
-/** The SVG to carry on from after `rut`: cut back, then out of any `<defs>` it was stuck in. */
-export const resume = (svg: string, rut: Rut): string => (rut.close ? svg.slice(0, rut.at).trimEnd() + rut.close : svg.slice(0, rut.at));
+/**
+ * The SVG to carry on from after `rut`, in two parts: what of it was drawn
+ * already, cut back and out of any `<defs>` it was stuck in; then the rest,
+ * a tag cut short and ended, yet to be drawn.
+ */
+export const resume = (svg: string, rut: Rut): { drawn: string; rest: string } => {
+    if (rut.from < rut.at) return { drawn: svg.slice(0, rut.from), rest: svg.slice(rut.from, rut.at) + rut.close };
+    return { drawn: rut.close ? svg.slice(0, rut.at).trimEnd() + rut.close : svg.slice(0, rut.at), rest: "" };
+};
+
+const PATH_STEP = /[MLHVCSQTAZ][^MLHVCSQTAZ]*$/i;
+const NUMBER = /-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi;
+/** How many numbers one step of each path command takes. */
+const STEP_NUMBERS: Record<string, number> = { M: 2, L: 2, T: 2, H: 1, V: 1, S: 4, Q: 4, C: 6, A: 7, Z: 0 };
+
+/** Where the last whole step ends in `numbers`, each step `takes` of them; 0 if there is none. The last number may be cut off, so it never counts. */
+const wholeSteps = (numbers: string, takes: number): number => {
+    const whole = [...numbers.matchAll(NUMBER)].slice(0, -1);
+    const last = whole[whole.length - (whole.length % takes) - 1];
+    return last ? last.index + last[0].length : 0;
+};
+
+/** Where the last whole step ends in `d`, a path's line cut off anywhere: in its last command if that draws one, or else before it. */
+const wholePath = (d: string): number => {
+    const at = d.search(PATH_STEP);
+    if (at < 0) return 0;
+    const letter = d[at].toUpperCase();
+    const takes = STEP_NUMBERS[letter];
+    if (takes === 0) return at + 1;
+    const end = wholeSteps(d.slice(at + 1), takes);
+    // A move alone draws nothing: its first point is where the line starts.
+    const moves = letter === "M" && (d.slice(at + 1, at + 1 + end).match(NUMBER)?.length ?? 0) <= takes;
+    return end > 0 && !moves ? at + 1 + end : at;
+};
+
+/**
+ * A shape's tag still being written, cut to end on a whole step of its line
+ * within its first `limit` characters. Null if `tag` is no such tag, or
+ * what is left has no second point to draw a line to. The model writes many
+ * lines with one M and a row of points after it, so a cut before the last
+ * command would leave nothing of those.
+ */
+const cutShort = (tag: string, limit: number): string | null => {
+    const name = /^<\s*([\w:-]+)/.exec(tag)?.[1];
+    const found = LINE_SO_FAR.exec(tag);
+    if (!name || !SHAPE_ELEMENTS.has(name) || !found) return null;
+    const start = found.index + found[0].length - found[2].length;
+    const value = tag.slice(start, Math.max(start, limit));
+    const kept = value.slice(0, found[1] === "d" ? wholePath(value) : wholeSteps(value, 2)).trimEnd();
+    return (kept.match(NUMBER)?.length ?? 0) > 2 ? tag.slice(0, start) + kept : null;
+};
+
+/**
+ * How often a stuck model is set back on track before the drawing stops:
+ * `tries` times running at one place, and `cuts` times in all (assumed
+ * enough, not measured). A cut less than `past` characters on from the last
+ * is at the same place: of the four gaps seen between cuts, one was 94
+ * characters and the rest 6,000 or more.
+ */
+export const RETRY = { tries: 2, past: 1000, cuts: 6 } as const;
+
+/** The cuts made so far: how many, how many of them running at one place, and where the last one fell. */
+export type Retries = { cuts: number; tries: number; at: number };
+
+export const NO_RETRIES: Retries = { cuts: 0, tries: 0, at: 0 };
+
+/** The retries with one more, after a cut at `at`: null when the model has had its tries. */
+export const retryAfter = (retries: Retries, at: number): Retries | null => {
+    const moved = retries.cuts > 0 && at - retries.at >= RETRY.past;
+    const next = { cuts: retries.cuts + 1, tries: moved ? 1 : retries.tries + 1, at };
+    return next.tries > RETRY.tries || next.cuts > RETRY.cuts ? null : next;
+};
 
 /**
  * Two elements are copies when they match once names such as `id` are
@@ -288,7 +387,10 @@ export const createLoopGuard = (): LoopGuard => {
         if (list.length === 0) byKey.delete(old.key);
     };
 
-    const repeat = (cut: Frame, last: Frame, kind: Rut["kind"] = "repeat"): Rut => ({ kind, tag: last.raw, at: cut.at, close: closing(cut.parent) });
+    const repeat = (cut: Frame, last: Frame, kind: Rut["kind"] = "repeat"): Rut => {
+        const from = setStart(cut);
+        return { kind, tag: last.raw, at: from.at, from: from.at, close: closing(from.parent) };
+    };
 
     /** Counts a finished element against those before it; a rut if that makes a loop. */
     const count = (f: Frame): Rut | null => {
@@ -442,6 +544,7 @@ export const createLoopGuard = (): LoopGuard => {
             numbers: [],
             lastChild: end,
             firstCopy: -1,
+            made: [],
             attrs,
             // The root's own place on the board doesn't matter: ink is compared in its units.
             matrix: parent ? multiply(parent.matrix, ownMatrix(name, attrs)) : IDENTITY,
@@ -455,9 +558,9 @@ export const createLoopGuard = (): LoopGuard => {
      */
     const stall = (): Rut => {
         const container = stack.find((f) => f.hidden);
-        if (!container) return { kind: "stall", tag: null, at: stallFrom, close: "" };
+        if (!container) return { kind: "stall", tag: null, at: stallFrom, from: stallFrom, close: "" };
         const at = container.firstCopy >= 0 ? container.firstCopy : container.lastChild;
-        return { kind: "stall", tag: null, at, close: closing(container) };
+        return { kind: "stall", tag: null, at, from: at, close: closing(container) };
     };
 
     /** The tag being written, once watched (see RETRACE): where it starts, how long it was when last looked at, and its ink then. */
@@ -475,20 +578,35 @@ export const createLoopGuard = (): LoopGuard => {
     };
 
     /**
-     * Whether the tag being written, `pending`, has gone over its own line
-     * for the last RETRACE.step characters, taking its ink nowhere new: one
-     * curve written over and over in one path, which only the length of a
-     * runaway would catch, much later.
+     * How long the tag being written, `pending`, was when its ink last
+     * reached somewhere new, once it has gone over its own line for
+     * RETRACE.step characters since: one curve written over and over in one
+     * path, which only the length of a runaway would catch, much later.
+     * Null while its ink still grows.
      */
-    const retraced = (pending: string): boolean => {
+    const retracedFrom = (pending: string): number | null => {
         const at = fed - pending.length;
         if (watched.at !== at) watched = { at, length: 0, cells: 0 };
-        if (pending.length < watched.length + RETRACE.step || pending.length < RETRACE.from - RETRACE.step) return false;
+        if (pending.length < watched.length + RETRACE.step || pending.length < RETRACE.from - RETRACE.step) return null;
         const cells = lineSoFar(pending);
         const looked = watched.length > 0 && pending.length >= RETRACE.from;
-        const grew = (cells ?? 0) - watched.cells;
+        const was = watched;
         watched = { at, length: pending.length, cells: cells ?? 0 };
-        return cells !== null && looked && grew < RETRACE.cells;
+        return cells !== null && looked && cells - was.cells < RETRACE.cells ? was.length : null;
+    };
+
+    /**
+     * The rut of a tag without end, `pending`, sound for its first `sound`
+     * characters. A shape's tag is cut short there and ended, so the model
+     * carries on after it: set back to before the tag, it writes the same
+     * tag again, as it did three times running at one path of dots. In
+     * `<defs>`, where a shape draws nothing, the tag goes whole.
+     */
+    const runaway = (pending: string, sound: number): Rut => {
+        const from = fed - pending.length;
+        const leave = closing(stack.at(-1) ?? null);
+        const short = leave === "" ? cutShort(pending, sound) : null;
+        return short === null ? { kind: "runaway", tag: null, at: from, from, close: leave } : { kind: "runaway", tag: null, at: from + short.length, from, close: `"/>` };
     };
 
     const step = (chunk: string): Rut | null => {
@@ -511,6 +629,7 @@ export const createLoopGuard = (): LoopGuard => {
             // Nothing counts before the root <svg>, as in the drawing.
             if (!root && event.name !== "svg") continue;
             const frame = open(event);
+            if (frame.parent?.hidden) frame.parent.made.push(frame);
             if (event.attrs.id !== undefined) named.add(event.attrs.id);
             if (event.name === "style") styled = true;
             if (!root) {
@@ -531,7 +650,8 @@ export const createLoopGuard = (): LoopGuard => {
             }
         }
         const pending = tokenizer.pending();
-        if (pending.length > RUNAWAY_TAG || retraced(pending)) return { kind: "runaway", tag: null, at: fed - pending.length, close: closing(stack.at(-1) ?? null) };
+        const sound = retracedFrom(pending) ?? (pending.length > RUNAWAY_TAG ? REAL_TAG : null);
+        if (sound !== null) return runaway(pending, sound);
         return fed - stallFrom > STALL ? stall() : null;
     };
 

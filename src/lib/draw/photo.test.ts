@@ -266,4 +266,99 @@ describe("checking the drawing against the photo", () => {
         const text = { kind: "text", text: "made up", x: 40, y: 140, fontSize: 12, anchor: "start", angle: 0, letterSpacing: 0, paint: paint("#333333") } as const;
         expect(ink.check(text as never, "#ffffff")).toBe(text);
     });
+
+    it("drops a small solid mark the photo has no ink for, and one it shows only a line through", () => {
+        // A dot at (50, 50), and a thin line across at y = 150.
+        const dotted = createPhotoInk(photoOf(400, 300, PAPER, (x, y) => (Math.hypot(x - 50, y - 50) <= 5 || y === 150 ? "#2b2d33" : null)), DRAWING);
+        // Too small to have an inside away from its edge.
+        const block = (x: number, y: number) => shape(box(x, y, x + 8, y + 8), { closed: true, fill: "#333333" });
+        // The model's dot sits a little off the photo's.
+        const dot = block(47, 45);
+        expect(dotted.check(dot, "#ffffff")).toBe(dot);
+        expect(dotted.check(block(200, 60), "#ffffff")).toBeNull();
+        expect(dotted.check(block(200, 146), "#ffffff")).toBeNull();
+    });
+
+    it("drops a small blocky mark put in a box the photo draws, however much ink lies about it", () => {
+        // A plus sign 12 pixels across with arms 3 thick, from its top left corner.
+        const isPlus = (x: number, y: number) => x >= 0 && x < 12 && y >= 0 && y < 12 && ((x >= 5 && x < 8) || (y >= 5 && y < 8));
+        const plus = (x: number, y: number): Point[] =>
+            [[0, 5], [5, 5], [5, 0], [8, 0], [8, 5], [12, 5], [12, 8], [8, 8], [8, 12], [5, 12], [5, 8], [0, 8]].map(([px, py]): Point => [x + px, y + py]);
+        // The photo draws a box's outline 16 pixels across, and a solid plus sign beside it.
+        const edge = (x: number, y: number) => x >= 100 && x <= 115 && y >= 100 && y <= 115 && Math.min(x - 100, 115 - x, y - 100, 115 - y) < 2;
+        const boxed = createPhotoInk(photoOf(400, 300, PAPER, (x, y) => (edge(x, y) || isPlus(x - 300, y - 100) ? "#2b2d33" : null)), DRAWING);
+        expect(boxed.check(shape(plus(102, 102), { closed: true, fill: "#333333" }), "#ffffff")).toBeNull();
+        // The model's plus sign sits a little off the photo's.
+        const shown = shape(plus(302, 98), { closed: true, fill: "#333333" });
+        expect(boxed.check(shown, "#ffffff")).toBe(shown);
+    });
+
+    it("keeps a thin band along a line of the photo that bends off it", () => {
+        // A line that sags three pixels in the middle, drawn by the model as a straight band two pixels thick.
+        const sagging = createPhotoInk(photoOf(400, 300, PAPER, (x, y) => (x >= 40 && x <= 100 && Math.abs(y - (100 + 3 * Math.sin(((x - 40) / 60) * Math.PI))) <= 1 ? "#2b2d33" : null)), DRAWING);
+        const band = shape(box(40, 99, 100, 101), { closed: true, fill: "#333333" });
+        expect(sagging.check(band, "#ffffff")).toBe(band);
+        expect(sagging.check(shape(box(40, 199, 100, 201), { closed: true, fill: "#333333" }), "#ffffff")).toBeNull();
+    });
+});
+
+describe("checking the drawing against a photo of writing the reader read", () => {
+    const PAPER = "#f6f7f8";
+    const DRAWING = { x: 0, y: 0, width: 400, height: 300 };
+    /** A row of letters, 14 pixels tall from `top`, as short pen strokes along it. */
+    const row = (x: number, y: number, top: number) => x >= 40 && x <= 200 && y >= top && y < top + 14 && (y - top) % 5 < 2 && x % 8 < 5;
+    const page = photoOf(400, 300, PAPER, (x, y) =>
+        // A heading with a dashed line under it, and a line of a list with nothing under it.
+        row(x, y, 100) || row(x, y, 160) ? "#2b2d33"
+        : x >= 40 && x <= 200 && Math.abs(y - 120) <= 1 && (x - 40) % 14 < 8 ? "#2b2d33"
+        // A line down through the heading, as a box's side would run.
+        : Math.abs(x - 120) <= 1 && y >= 80 && y <= 130 ? "#2b2d33"
+        : null
+    );
+    const letters = (top: number): Point[] => [[40, top], [200, top], [200, top + 14], [40, top + 14]];
+    const read = createPhotoInk(page, DRAWING, [letters(100), letters(160)]);
+    const unread = createPhotoInk(page, DRAWING);
+    const line = (points: Point[], dash: Dash = "solid"): ShapePrimitive => ({
+        kind: "shape",
+        outline: [{ points, closed: false }],
+        fill: null,
+        fillRule: "nonzero",
+        stroke: { paint: paint("#333333"), width: 2, dash },
+    });
+
+    it("drops a line through read letters, which their ink alone would bear out", () => {
+        const through = line([[40, 107], [200, 107]]);
+        expect(unread.check(through, "#ffffff")).toBe(through);
+        expect(read.check(through, "#ffffff")).toBeNull();
+    });
+
+    it("keeps the line the photo has under the letters, and drops one it has nothing under", () => {
+        const underline = line([[40, 119], [200, 119]], "dashed");
+        expect(read.check(underline, "#ffffff")).toBe(underline);
+        // Within reach of the letters' ink, and of nothing else.
+        const made = line([[40, 176], [200, 176]]);
+        expect(unread.check(made, "#ffffff")).toBe(made);
+        expect(read.check(made, "#ffffff")).toBeNull();
+    });
+
+    it("judges a line that crosses the letters by what it has off them", () => {
+        const side = line([[120, 82], [120, 128]]);
+        expect(read.check(side, "#ffffff")).toBe(side);
+        expect(read.check(line([[160, 82], [160, 128]]), "#ffffff")).toBeNull();
+    });
+
+    it("drops the rest of a shape most of whose lines are on the letters", () => {
+        // A word scribbled as bars, with a tail along the line under it.
+        const scribble: ShapePrimitive = { ...line([]), outline: [[40, 104], [40, 110], [40, 119]].map(([x, y]) => ({ points: [[x, y], [200, y]], closed: false })) };
+        expect(read.check(scribble, "#ffffff")).toBeNull();
+        expect((unread.check(scribble, "#ffffff") as ShapePrimitive).outline).toHaveLength(3);
+    });
+
+    it("drops a solid mark on the letters, and keeps one beside them the photo shows", () => {
+        const block = (x: number, y: number): ShapePrimitive => ({ ...line([]), outline: [{ points: [[x, y], [x + 10, y], [x + 10, y + 12], [x, y + 12]], closed: true }], fill: paint("#333333"), stroke: null });
+        const solid = createPhotoInk(photoOf(400, 300, PAPER, (x, y) => (row(x, y, 100) || (x >= 220 && x <= 230 && y >= 100 && y <= 112) ? "#2b2d33" : null)), DRAWING, [letters(100)]);
+        expect(solid.check(block(100, 101), "#ffffff")).toBeNull();
+        const beside = block(220, 100);
+        expect(solid.check(beside, "#ffffff")).toBe(beside);
+    });
 });

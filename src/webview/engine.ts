@@ -1,36 +1,33 @@
-import type { Crop, DriverToWebview, EngineState, ModelFile, WebviewConfig, WebviewToDriver } from "../shared/protocol.ts";
-import type { CustomCache, Model, Processor, ProgressInfo, RawImage, StoppingCriteria, Transformers } from "./transformers.ts";
+import type { Crop, DriverToWebview, EngineState, WebviewConfig, WebviewToDriver } from "../shared/protocol.ts";
+import type { Depot, RepoFile } from "./depot.ts";
+import type { LogitsProcessor, Model, Processor, ProgressInfo, RawImage, StoppingCriteria, Transformers } from "./transformers.ts";
 
 export type EngineDeps = {
     config: WebviewConfig;
     post: (message: WebviewToDriver) => void;
     onState: (state: EngineState) => void;
-    /**
-     * `import()` from the generated script: compiled code may not contain
-     * `import()` itself, since compilers rewrite it with helpers that would
-     * not exist in the webview.
-     */
-    importModule: (url: string) => Promise<unknown>;
+    /** Where the models' files and transformers.js come from. */
+    depot: Depot;
+    /** Runs jobs one at a time, the word reader's among them: a drawing never races a load or a removal. */
+    enqueue: (job: () => Promise<unknown>) => void;
 };
 
 export type Engine = {
-    handle: (message: DriverToWebview) => void;
+    handle: (message: Extract<DriverToWebview, { type: "prepare" | "generate" | "stop" | "forget" }>) => void;
     current: () => EngineState;
 };
 
 /**
  * The picture model: an image-to-SVG vision-language model on transformers.js
- * and WebGPU. It downloads its files once, in resumable pieces kept in
- * Drawdy's storage, then writes SVG for a picture token by token.
+ * and WebGPU. It has every model's files downloaded once, then writes SVG
+ * for a picture token by token.
  *
  * Self-contained by design: the driver serializes this function into the
  * webview, so it may only use its parameters, browser globals and what it
  * defines itself.
  */
-export const createEngine = ({ config, post, onState, importModule }: EngineDeps): Engine => {
-    const { model: MODEL } = config;
-    /** Downloads are stored in pieces this size, so an interrupted one resumes. */
-    const CHUNK_BYTES = 64 * 1024 * 1024;
+export const createEngine = ({ config, post, onState, depot, enqueue }: EngineDeps): Engine => {
+    const { model: MODEL, reader: READER } = config;
     const PROMPT = "<image> SVG:";
     /** Enough for the longest SVGs the model writes, well inside its context. */
     const MAX_NEW_TOKENS = 16384;
@@ -49,14 +46,29 @@ export const createEngine = ({ config, post, onState, importModule }: EngineDeps
      * over and over.
      */
     const TEMPERATURE = 0.2;
-    /** After a loop, each retry samples this much more freely, up to MAX_TEMPERATURE, to leave the rut. */
+    /**
+     * After a loop, each retry samples this much more freely, up to
+     * MAX_TEMPERATURE, to leave the rut: for its first HEAT_TOKENS tokens, an
+     * element or two (assumed enough, not measured), then at TEMPERATURE
+     * again. Kept up, the heat shows in the drawing: one drawn at 0.8 from
+     * its 7,900th character on came out as scribbles.
+     */
     const RETRY_HEAT = 0.3;
     const MAX_TEMPERATURE = 1;
+    const HEAT_TOKENS = 200;
+    /** Has the first `tokens` tokens sampled at `hot` rather than TEMPERATURE: it runs after the library has divided the logits by TEMPERATURE. */
+    const heatedFor = (hot: number, tokens: number): LogitsProcessor => {
+        let written = 0;
+        return (_ids, logits) => {
+            if (written++ >= tokens) return logits;
+            for (let i = 0; i < logits.data.length; i++) logits.data[i] *= TEMPERATURE / hot;
+            return logits;
+        };
+    };
     const TEXT_EVERY_MS = 100;
     const PROGRESS_EVERY_MS = 150;
     /** An unused model gives its GPU memory back after this long. */
     const IDLE_UNLOAD_MS = 15 * 60 * 1000;
-    const REPO_PREFIX = `https://huggingface.co/${MODEL.id}/resolve/${encodeURIComponent(MODEL.revision)}/`;
 
     type Precision = "fp16" | "fp32";
     type GpuAdapter = { features: { has(name: string): boolean } };
@@ -72,223 +84,11 @@ export const createEngine = ({ config, post, onState, importModule }: EngineDeps
         onState(next);
     };
 
-    // Storage lives with the driver: this frame's opaque origin has no
-    // IndexedDB or Cache API of its own.
-    type StoreReply = { value: Record<string, unknown> | null; ok: boolean };
-    let storeSeq = 0;
-    const storeReplies = new Map<number, (reply: StoreReply) => void>();
-    const storeRequest = (message: Extract<WebviewToDriver, { type: "store-get" | "store-put" | "store-delete" }>) =>
-        new Promise<StoreReply>((resolve) => {
-            storeReplies.set(message.requestId, resolve);
-            post(message);
-        });
-    const storeGet = async (key: string) => (await storeRequest({ type: "store-get", requestId: storeSeq++, key })).value;
-    /** Whether storage took the value. */
-    const storePut = async (key: string, value: Record<string, unknown>) =>
-        (await storeRequest({ type: "store-put", requestId: storeSeq++, key, value })).ok;
-    const storeDelete = (key: string) => storeRequest({ type: "store-delete", requestId: storeSeq++, key });
-    const blobOf = (value: Record<string, unknown> | null) => (value?.blob instanceof Blob ? value.blob : null);
-
-    /**
-     * Pieces storage refused this session (the permission was denied, or the
-     * disk is full): the model still loads from them, it just downloads again
-     * next session. Dropped once the model is loaded.
-     */
-    let sessionChunks = new Map<string, Blob>();
-    /** Attempts per file before a download gives up; each resumes where the last stopped. */
-    const DOWNLOAD_ATTEMPTS = 5;
-
-    const fileKey = (path: string) => `model/${MODEL.revision}/${path}`;
-    const chunkKey = (path: string, index: number) => `${fileKey(path)}#${index}`;
-    const chunkCount = (size: number) => Math.max(1, Math.ceil(size / CHUNK_BYTES));
-
-    type Manifest = { size: number; chunks: number; complete: boolean };
-    const readManifest = async (file: ModelFile): Promise<Manifest | null> => {
-        const value = await storeGet(fileKey(file.path));
-        if (!value || value.size !== file.size || typeof value.chunks !== "number") return null;
-        return { size: file.size, chunks: value.chunks, complete: value.complete === true };
-    };
-
-    /** A downloaded file, whole, or null if any piece is missing. */
-    const readFile = async (file: ModelFile): Promise<Blob | null> => {
-        const pieces = await Promise.all(
-            Array.from({ length: chunkCount(file.size) }, async (_, i) => {
-                const key = chunkKey(file.path, i);
-                return sessionChunks.get(key) ?? blobOf(await storeGet(key));
-            })
-        );
-        if (pieces.some((p) => p === null)) return null;
-        const blob = new Blob(pieces as Blob[]);
-        return blob.size === file.size ? blob : null;
-    };
-
-    /**
-     * Streams one file from Hugging Face into pieces in storage. After an
-     * interruption it asks only for the bytes it lacks: a dropped connection
-     * resumes on its own, a few times, before the download fails.
-     */
-    const downloadFile = async (file: ModelFile, onBytes: (n: number) => void) => {
-        for (let attempt = 1; ; attempt++) {
-            const before = (await readManifest(file))?.chunks ?? 0;
-            try {
-                return await downloadFileOnce(file, onBytes);
-            } catch (err) {
-                const after = (await readManifest(file))?.chunks ?? 0;
-                // Bytes past the last stored piece are fetched again.
-                if (attempt >= DOWNLOAD_ATTEMPTS) throw err;
-                log("warn", `download of ${file.path} interrupted (${describe(err)}), resuming`);
-                onBytes(-Math.max(0, partialBytes));
-                partialBytes = 0;
-                if (after <= before) await new Promise((resolve) => setTimeout(resolve, 1000 * attempt));
-            }
-        }
-    };
-    /** Bytes of the current file received since its last stored piece. */
-    let partialBytes = 0;
-
-    const downloadFileOnce = async (file: ModelFile, onBytes: (n: number) => void) => {
-        partialBytes = 0;
-        const manifest = await readManifest(file);
-        if (manifest?.complete && (await readFile(file))) return;
-        let have = manifest?.chunks ?? 0;
-        const from = have * CHUNK_BYTES;
-        const url = REPO_PREFIX + file.path;
-        let response = await fetch(url, from > 0 ? { headers: { Range: `bytes=${from}-` } } : undefined);
-        if (from > 0 && response.status === 200) {
-            // The server sent the whole file instead: start over.
-            onBytes(-from);
-            have = 0;
-        } else if (from > 0 && response.status === 416) {
-            response = await fetch(url);
-            onBytes(-from);
-            have = 0;
-        }
-        if (!response.ok || !response.body) throw new Error(`Could not download ${file.path} (HTTP ${response.status})`);
-        const reader = response.body.getReader();
-        let parts: BlobPart[] = [];
-        let pending = 0;
-        const keep = async (piece: Blob) => {
-            const key = chunkKey(file.path, have);
-            if (!(await storePut(key, { blob: piece }))) sessionChunks.set(key, piece);
-            have++;
-            await storePut(fileKey(file.path), { size: file.size, chunks: have, complete: false });
-        };
-        for (;;) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            parts.push(value);
-            pending += value.byteLength;
-            onBytes(value.byteLength);
-            while (pending >= CHUNK_BYTES) {
-                const joined = new Blob(parts);
-                await keep(joined.slice(0, CHUNK_BYTES));
-                const rest = joined.slice(CHUNK_BYTES);
-                parts = [rest];
-                pending = rest.size;
-            }
-            partialBytes = pending;
-        }
-        if (pending > 0) await keep(new Blob(parts));
-        if (have !== chunkCount(file.size)) throw new Error(`Download of ${file.path} was cut short`);
-        await storePut(fileKey(file.path), { size: file.size, chunks: have, complete: true });
-    };
-
-    const filesFor = (precision: Precision): ModelFile[] => [...MODEL.shared, ...MODEL[precision].files];
-
-    /** Downloads every file this precision needs that the device lacks. */
-    const downloadAll = async (precision: Precision) => {
-        const files = filesFor(precision);
-        const total = files.reduce((s, f) => s + f.size, 0);
-        const manifests = await Promise.all(files.map(readManifest));
-        const missing = files.filter((_, i) => !manifests[i]?.complete);
-        if (missing.length === 0) return;
-        let loaded = files.reduce(
-            (s, f, i) => s + (manifests[i]?.complete ? f.size : Math.min(f.size, (manifests[i]?.chunks ?? 0) * CHUNK_BYTES)),
-            0
-        );
-        let reportedAt = 0;
-        const report = (force = false) => {
-            const now = performance.now();
-            if (!force && now - reportedAt < PROGRESS_EVERY_MS) return;
-            reportedAt = now;
-            setState({ phase: "downloading", loaded: Math.max(0, loaded), total });
-        };
-        report(true);
-        for (const file of missing) {
-            await downloadFile(file, (n) => {
-                loaded += n;
-                report();
-            });
-        }
-        report(true);
-    };
-
-    const sha256 = async (blob: Blob) =>
-        Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer())), (b) =>
-            b.toString(16).padStart(2, "0")
-        ).join("");
-
-    /** Caches what transformers.js fetches beyond the pinned files (ONNX Runtime's WebAssembly). */
-    const CACHE_INDEX = "cache-index";
-    const cacheKeyFor = (url: string) => `cache/${url}`;
-    const rememberCacheKey = async (key: string) => {
-        const index = await storeGet(CACHE_INDEX);
-        const keys = Array.isArray(index?.keys) ? (index.keys as string[]) : [];
-        if (!keys.includes(key)) await storePut(CACHE_INDEX, { keys: [...keys, key] });
-    };
-
-    const pinned = new Map<string, ModelFile>(
-        [...MODEL.shared, ...MODEL.fp16.files, ...MODEL.fp32.files].map((f) => [f.path, f])
-    );
-    const customCache: CustomCache = {
-        match: async (url) => {
-            const file = url.startsWith(REPO_PREFIX) ? pinned.get(url.slice(REPO_PREFIX.length)) : undefined;
-            const blob = file ? await readFile(file) : blobOf(await storeGet(cacheKeyFor(url)));
-            return blob ? new Response(blob, { headers: { "content-length": String(blob.size) } }) : undefined;
-        },
-        put: async (url, response) => {
-            // Model files are stored by the downloader, in pieces.
-            if (url.startsWith(REPO_PREFIX) && pinned.has(url.slice(REPO_PREFIX.length))) return;
-            await storePut(cacheKeyFor(url), { blob: await response.blob() });
-            await rememberCacheKey(cacheKeyFor(url));
-        },
-    };
-
-    /**
-     * transformers.js comes from jsDelivr (the marketplace allows no npm
-     * imports), must match its pinned SHA-256, and is kept with the model.
-     */
-    const fetchLibrary = async (): Promise<Transformers> => {
-        const { url, sha256: expected } = config.transformers;
-        const key = cacheKeyFor(url);
-        const cached = blobOf(await storeGet(key));
-        const download = async (): Promise<Blob> => {
-            const response = await fetch(url);
-            if (!response.ok) throw new Error(`Could not download transformers.js (HTTP ${response.status})`);
-            return response.blob();
-        };
-        const source: Blob = cached ?? (await download());
-        if ((await sha256(source)) !== expected) throw new Error("transformers.js did not match its pinned SHA-256");
-        if (!cached) {
-            await storePut(key, { blob: source });
-            await rememberCacheKey(key);
-        }
-        const lib = (await importModule(URL.createObjectURL(new Blob([source], { type: "text/javascript" })))) as Transformers;
-        lib.env.allowLocalModels = false;
-        lib.env.allowRemoteModels = true;
-        lib.env.useBrowserCache = false;
-        lib.env.useCustomCache = true;
-        lib.env.customCache = customCache;
-        return lib;
-    };
-    let library: Promise<Transformers> | null = null;
-    const loadLibrary = () => {
-        library ??= fetchLibrary().catch((err: unknown) => {
-            library = null;
-            throw err;
-        });
-        return library;
-    };
+    /** The one-time download: the picture model at this precision, and the word reader, which loads its own files later. */
+    const filesFor = (precision: Precision): RepoFile[] => [
+        ...[...MODEL.shared, ...MODEL[precision].files].map((file) => ({ repo: MODEL, file })),
+        ...[READER.detector, READER.recogniser].flatMap((repo) => repo.files.map((file) => ({ repo, file }))),
+    ];
 
     /** WebGPU and its precision, or why this browser can't run the model. */
     let probed: Promise<{ precision: Precision } | { reason: string }> | null = null;
@@ -335,8 +135,8 @@ export const createEngine = ({ config, post, onState, importModule }: EngineDeps
         const started = performance.now();
         try {
             setState({ phase: "loading", progress: 0, detail: "Starting" });
-            const lib = await loadLibrary();
-            await downloadAll(precision);
+            const lib = await depot.library();
+            await depot.download(filesFor(precision), (loaded, total) => setState({ phase: "downloading", loaded, total }));
             setState({ phase: "loading", progress: 0, detail: "Loading the model" });
             let reportedAt = 0;
             const progress_callback = (info: ProgressInfo) => {
@@ -366,7 +166,7 @@ export const createEngine = ({ config, post, onState, importModule }: EngineDeps
             processor = p;
             model = m;
             loadedPrecision = precision;
-            sessionChunks = new Map();
+            depot.release();
             setState({ phase: "ready", precision, loadMs: Math.round(performance.now() - started) });
             restartIdleTimer();
         } catch (err) {
@@ -451,7 +251,7 @@ export const createEngine = ({ config, post, onState, importModule }: EngineDeps
         clearTimeout(idleTimer);
         try {
             await load();
-            const lib = await loadLibrary();
+            const lib = await depot.library();
             const { raw, picture, scaled } = await prepareImage(lib, message.image, message.crop);
             if (cancelled.delete(runId)) {
                 post({ type: "gen-done", runId, tokens: 0, ms: Math.round(performance.now() - started), stopped: true });
@@ -459,8 +259,8 @@ export const createEngine = ({ config, post, onState, importModule }: EngineDeps
             }
             // Carrying on after a loop: the SVG so far is the start of the answer.
             const inputs = await processor!(raw, PROMPT + message.prefix);
-            const temperature = Math.min(MAX_TEMPERATURE, TEMPERATURE + RETRY_HEAT * message.attempt);
-            post({ type: "gen-started", runId, info: { picture, scaled, side: SIDE, temperature, promptTokens: promptTokens(inputs) } });
+            const heat = message.tries > 0 ? { temperature: Math.min(MAX_TEMPERATURE, TEMPERATURE + RETRY_HEAT * message.tries), tokens: HEAT_TOKENS } : null;
+            post({ type: "gen-started", runId, info: { picture, scaled, side: SIDE, temperature: TEMPERATURE, heat, promptTokens: promptTokens(inputs) } });
             stopping = new lib.InterruptableStoppingCriteria();
             generatingRun = runId;
             let buffered = "";
@@ -486,7 +286,8 @@ export const createEngine = ({ config, post, onState, importModule }: EngineDeps
             await model!.generate({
                 ...inputs,
                 do_sample: true,
-                temperature,
+                temperature: TEMPERATURE,
+                logits_processor: heat ? [heatedFor(heat.temperature, heat.tokens)] : [],
                 max_new_tokens: MAX_NEW_TOKENS,
                 repetition_penalty: 1.0,
                 streamer,
@@ -514,35 +315,13 @@ export const createEngine = ({ config, post, onState, importModule }: EngineDeps
     /** Deletes every downloaded file, so the device gets its space back. */
     const forget = async () => {
         await unload();
-        for (const file of [...MODEL.shared, ...MODEL.fp16.files, ...MODEL.fp32.files]) {
-            for (let i = 0; i < chunkCount(file.size); i++) await storeDelete(chunkKey(file.path, i));
-            await storeDelete(fileKey(file.path));
-        }
-        const index = await storeGet(CACHE_INDEX);
-        for (const key of Array.isArray(index?.keys) ? (index.keys as string[]) : []) await storeDelete(key);
-        await storeDelete(CACHE_INDEX);
-        sessionChunks = new Map();
-        library = null;
+        await depot.clear();
         setState({ phase: "idle", precision: loadedPrecision ?? undefined });
         post({ type: "forgotten" });
     };
 
-    // One job at a time: a drawing never races a load or a removal.
-    let queue: Promise<unknown> = Promise.resolve();
-    const enqueue = (job: () => Promise<unknown>) => {
-        queue = queue.then(job).catch(() => undefined);
-    };
-
-    const handle = (message: DriverToWebview) => {
+    const handle = (message: Extract<DriverToWebview, { type: "prepare" | "generate" | "stop" | "forget" }>) => {
         switch (message.type) {
-            case "store-got":
-                storeReplies.get(message.requestId)?.({ value: message.value, ok: true });
-                storeReplies.delete(message.requestId);
-                return;
-            case "store-done":
-                storeReplies.get(message.requestId)?.({ value: null, ok: message.ok });
-                storeReplies.delete(message.requestId);
-                return;
             case "prepare":
                 return enqueue(load);
             case "generate":
@@ -553,8 +332,6 @@ export const createEngine = ({ config, post, onState, importModule }: EngineDeps
                 return;
             case "forget":
                 return enqueue(forget);
-            default:
-                return;
         }
     };
 

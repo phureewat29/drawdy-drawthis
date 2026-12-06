@@ -71,16 +71,17 @@ describe("strokes that spell a label", () => {
     });
 });
 
-describe("watching for words written twice", () => {
-    const setup = () => {
-        const events: SketchEvent[] = [];
-        return { events, lettering: createLettering(DRAWING, (e) => events.push(e)) };
-    };
+/** A watcher on DRAWING, with the events it tells. */
+const setup = () => {
+    const events: SketchEvent[] = [];
+    return { events, lettering: createLettering(DRAWING, (e) => events.push(e)) };
+};
 
+describe("watching for words written twice", () => {
     it("holds a shape that looks like writing, and drops it when a label lands on it", () => {
         const { events, lettering } = setup();
         const inks = DPPV.map(inkOf);
-        expect(lettering.shape("path", DPPV, inks)).toBe("hold");
+        expect(lettering.shape("path", DPPV, inks).verdict).toBe("hold");
         expect(lettering.passed()).toEqual([]);
         expect(lettering.label(label("DPPV ok"), 20)).toEqual(inks);
         expect(lettering.flush()).toEqual([]);
@@ -97,7 +98,7 @@ describe("watching for words written twice", () => {
         lettering.passed();
         lettering.shape("path", later, later.map(inkOf));
         expect(lettering.passed()).toEqual([]);
-        expect(lettering.shape("path", ARROWHEAD, ARROWHEAD.map(inkOf))).toBe("draw");
+        expect(lettering.shape("path", ARROWHEAD, ARROWHEAD.map(inkOf)).verdict).toBe("draw");
         expect(lettering.passed()).toEqual([]);
         expect(lettering.label(label("Far away", 400), 20)).toEqual([]);
         expect(lettering.passed()).toEqual([]);
@@ -120,9 +121,88 @@ describe("watching for words written twice", () => {
     it("drops strokes written over a label placed already, and draws other shapes at once", () => {
         const { events, lettering } = setup();
         expect(lettering.label(label("DPPV ok"), 20)).toEqual([]);
-        expect(lettering.shape("path", DPPV, DPPV.map(inkOf))).toBe("drop");
-        expect(lettering.shape("path", HATCHING, HATCHING.map(inkOf))).toBe("draw");
+        expect(lettering.shape("path", DPPV, DPPV.map(inkOf)).verdict).toBe("drop");
+        expect(lettering.shape("path", HATCHING, HATCHING.map(inkOf)).verdict).toBe("draw");
         expect(events).toEqual([{ kind: "spelled", text: "DPPV ok", strokes: 7 }]);
+    });
+});
+
+describe("a word the reader found, written out a letter at a time", () => {
+    /** Three letters of "DPPV", each a shape of two strokes: too few to look like writing alone. */
+    const [D, P, P2] = [DPPV.slice(0, 2), DPPV.slice(2, 4), DPPV.slice(4, 6)];
+    const V = [stroke([138, 186], [142, 200]), stroke([142, 200], [146, 186])];
+    const judge = (lettering: ReturnType<typeof createLettering>, strokes: Stroke[]) => lettering.shape("path", strokes, strokes.map(inkOf));
+    /** Where the word's handwriting is: from x 98, 52 wide, its letters' middle at y 193. */
+    const handwriting = { text: "DPPV", x: 98, y: 193 - 0.55 * 20, width: 52, fontSize: 20 };
+
+    it("holds the first small shapes on a read line, and drops the run once a third shows the word is being written out", () => {
+        const { events, lettering } = setup();
+        expect(lettering.read(handwriting, 20)).toEqual([]);
+        const inks = D.map(inkOf);
+        expect(lettering.shape("path", D, inks)).toEqual({ verdict: "hold", gone: [] });
+        expect(judge(lettering, P).verdict).toBe("hold");
+        const third = judge(lettering, P2);
+        expect(third.verdict).toBe("drop");
+        // The two held before it go too: their ink is handed back.
+        expect(third.gone).toHaveLength(4);
+        expect(third.gone.slice(0, 2)).toEqual(inks);
+        // The rest of the word goes as it comes.
+        expect(judge(lettering, V)).toEqual({ verdict: "drop", gone: [] });
+        expect(lettering.flush()).toEqual([]);
+        expect(events.filter((e) => e.kind === "spelled")).toEqual([
+            { kind: "spelled", text: "DPPV", strokes: 6 },
+            { kind: "spelled", text: "DPPV", strokes: 2 },
+        ]);
+    });
+
+    it("drops the small shapes that wait on a read line once a shape there looks like writing", () => {
+        const { events, lettering } = setup();
+        lettering.read(handwriting, 20);
+        expect(judge(lettering, D).verdict).toBe("hold");
+        const whole = judge(lettering, DPPV);
+        expect(whole.verdict).toBe("drop");
+        expect(whole.gone).toHaveLength(2);
+        expect(judge(lettering, V).verdict).toBe("drop");
+        expect(events.filter((e) => e.kind === "spelled")).toEqual([
+            { kind: "spelled", text: "DPPV", strokes: 9 },
+            { kind: "spelled", text: "DPPV", strokes: 2 },
+        ]);
+    });
+
+    it("draws one or two small shapes on a read line once their wait is over: a tick and its box, not letters", () => {
+        const { lettering } = setup();
+        lettering.read(handwriting, 20);
+        expect(judge(lettering, D).verdict).toBe("hold");
+        expect(judge(lettering, P).verdict).toBe("hold");
+        expect(lettering.passed()).toEqual([]);
+        for (let i = 0; i < 2; i++) {
+            judge(lettering, ARROWHEAD);
+            expect(lettering.passed()).toEqual([]);
+        }
+        judge(lettering, ARROWHEAD);
+        expect(lettering.passed()).toEqual([...D, ...P]);
+    });
+
+    it("keeps to one line: small shapes on other read lines, on the model's own label or by one stroke make no run", () => {
+        const { lettering } = setup();
+        lettering.read(handwriting, 20);
+        lettering.read({ ...handwriting, y: handwriting.y + 100 }, 20);
+        lettering.label(label("DPPV", 98 + 200), 20);
+        expect(judge(lettering, D).verdict).toBe("hold");
+        expect(judge(lettering, moved(P, 0, 100)).verdict).toBe("hold");
+        // On the model's label, shapes must look like writing as a whole; and one stroke is no letter shape.
+        expect(judge(lettering, moved(P2, 200, 0)).verdict).toBe("draw");
+        expect(judge(lettering, P2.slice(0, 1)).verdict).toBe("draw");
+        expect(judge(lettering, P).verdict).toBe("hold");
+        expect(judge(lettering, P2).verdict).toBe("drop");
+    });
+
+    it("lets no label take a small shape that waits on a read line", () => {
+        const { lettering } = setup();
+        lettering.read(handwriting, 20);
+        expect(judge(lettering, D).verdict).toBe("hold");
+        expect(lettering.label(label("DPPV"), 20)).toEqual([]);
+        expect(lettering.flush()).toEqual(D);
     });
 });
 

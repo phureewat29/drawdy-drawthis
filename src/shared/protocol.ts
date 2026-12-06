@@ -1,8 +1,8 @@
 /**
  * Messages between the driver (Drawdy's extension worker) and the Draw This!
- * webview, which hosts the panel and the picture model.
+ * webview, which hosts the panel, the picture model and the word reader.
  *
- * The model runs in the webview because Drawdy starts drivers from `blob:`
+ * The models run in the webview because Drawdy starts drivers from `blob:`
  * URLs in an opaque frame, which get no WebGPU, while a webview (a sandboxed
  * `srcdoc` frame of a secure page) does.
  *
@@ -12,6 +12,8 @@
 
 import type { FeedLine } from "../lib/feed.ts";
 import * as g from "../lib/guard.ts";
+import type { Size } from "../lib/read/lines.ts";
+import type { StripBatch } from "../lib/read/strips.ts";
 
 export type ModelFile = { path: string; size: number };
 
@@ -58,11 +60,33 @@ export const MODEL = {
     },
 } as const;
 
+/**
+ * The word reader's two models, as plain ONNX files, each pinned to a
+ * revision: a detector that finds the lines of writing in a picture, and a
+ * recogniser that reads each line. The recogniser's settings file lists
+ * its letters.
+ */
+export const READER = {
+    detector: {
+        id: "PaddlePaddle/PP-OCRv6_medium_det_onnx",
+        revision: "61323801669c338b7891481ec7bac61ce31b576a",
+        files: [{ path: "inference.onnx", size: 62032837 }],
+    },
+    recogniser: {
+        id: "PaddlePaddle/PP-OCRv6_medium_rec_onnx",
+        revision: "50c7eacafc52fa7bcf4194e8cd08e46f8558504b",
+        files: [
+            { path: "inference.onnx", size: 76554979 },
+            { path: "inference.yml", size: 150580 },
+        ],
+    },
+} as const;
+
 export type Precision = "fp16" | "fp32";
 
-/** Total download for a precision, in bytes. */
+/** Total download for a precision, in bytes: the picture model at that precision, and the word reader. */
 export const downloadSize = (precision: Precision): number =>
-    [...MODEL.shared, ...MODEL[precision].files].reduce((sum, f) => sum + f.size, 0);
+    [...MODEL.shared, ...MODEL[precision].files, ...READER.detector.files, ...READER.recogniser.files].reduce((sum, f) => sum + f.size, 0);
 
 /** Loaded at runtime (the marketplace bans npm imports) and hash-checked. */
 export const TRANSFORMERS = {
@@ -74,6 +98,7 @@ export type Crop = { topLeft: [number, number]; bottomRight: [number, number] };
 
 export type WebviewConfig = {
     model: typeof MODEL;
+    reader: typeof READER;
     transformers: typeof TRANSFORMERS;
     /** Bytes to download for each precision of weights. */
     downloadBytes: Record<Precision, number>;
@@ -107,14 +132,16 @@ const size = g.object({ width: g.number, height: g.number });
 /**
  * How the engine set out on a drawing, for the live feed: the picture's
  * size, scaled to `scaled` and centred on a grey square `side` wide as the
- * model reads it, the temperature it samples at, and the prompt's length
- * in tokens (picture and kept SVG), when the processor tells it.
+ * model reads it, the temperature it samples at, the higher one it starts
+ * at for `heat.tokens` tokens after a loop, and the prompt's length in
+ * tokens (picture and kept SVG), when the processor tells it.
  */
 export const genInfo = g.object({
     picture: size,
     scaled: size,
     side: g.number,
     temperature: g.number,
+    heat: g.nullable(g.object({ temperature: g.number, tokens: g.number })),
     promptTokens: g.nullable(g.number),
 });
 export type GenInfo = g.Infer<typeof genInfo>;
@@ -154,12 +181,20 @@ export type DriverToWebview =
           crop: Crop | null;
           /** SVG the model already wrote, to carry on from rather than start over. */
           prefix: string;
-          /** 0 for a fresh start; each retry after a loop samples more freely. */
-          attempt: number;
+          /** Retries running at the place the model got stuck, 0 for a fresh start: each samples more freely. */
+          tries: number;
       }
     | { type: "stop"; runId: string }
-    /** Deletes the downloaded model from this device. */
+    /** Deletes the downloaded models from this device. */
     | { type: "forget" }
+    // word reader
+    /** Asks where the picture's writing is: the detector reads the picture scaled to `size`. */
+    | { type: "detect"; runId: string; image: Blob; crop: Crop | null; size: Size }
+    /**
+     * Asks what the lines say: each strip is cut from the picture, taken as
+     * `picture` pixels in size, `height` pixels tall (see `lib/read/strips.ts`).
+     */
+    | { type: "recognise"; runId: string; image: Blob; crop: Crop | null; picture: Size; height: number; batches: StripBatch[] }
     | { type: "store-got"; requestId: number; value: Record<string, unknown> | null }
     /** `ok` is false when storage refused a write (permission denied, disk full). */
     | { type: "store-done"; requestId: number; ok: boolean }
@@ -187,6 +222,17 @@ export const webviewToDriver = g.union(
     g.object({ type: g.literal("gen-done"), runId: g.string, tokens: g.number, ms: g.number, stopped: g.boolean }),
     g.object({ type: g.literal("gen-failed"), runId: g.string, message: g.string }),
     g.object({ type: g.literal("forgotten") }),
+    // word reader
+    /** The detector's answer: how likely each pixel of its input lies on writing, from 0 to 255. */
+    g.object({ type: g.literal("detected"), runId: g.string, map: g.object({ width: g.number, height: g.number, data: g.instanceOf(Uint8Array) }) }),
+    /** The recogniser's answer for each strip, in the order asked, and its settings file, which lists its letters. */
+    g.object({
+        type: g.literal("recognised"),
+        runId: g.string,
+        lines: g.arrayOf(g.object({ letters: g.arrayOf(g.number), likelihoods: g.arrayOf(g.number) })),
+        settings: g.string,
+    }),
+    g.object({ type: g.literal("read-failed"), runId: g.string, message: g.string }),
     g.object({ type: g.literal("log"), level: g.oneOf(["info", "warn", "error"] as const), message: g.string }),
     // panel
     /** The user agreed to the one-time download. */

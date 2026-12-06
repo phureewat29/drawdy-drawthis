@@ -6,8 +6,7 @@
  * here only count what the sketcher already has; they never walk points.
  */
 
-import type { Paint, Primitive, ShapePrimitive } from "../svg/scene.ts";
-import type { Pen } from "./color.ts";
+import type { Primitive } from "../svg/scene.ts";
 import type { Rut } from "./loops.ts";
 import type { Label, PlanHow, Stroke } from "./plan.ts";
 
@@ -17,24 +16,31 @@ export type Size = { width: number; height: number };
 export type LabelFit = "kept" | "moved" | "shrunk" | "paragraph";
 
 export type SketchEvent =
-    /** The root `<svg>`: its canvas, the part of it the picture fills when that is less, and the drawing's size on the board. */
-    | { kind: "canvas"; canvas: Size; picture: Size | null; board: Size }
+    /** The root `<svg>`: its canvas, and the drawing's size on the board. */
+    | { kind: "canvas"; canvas: Size; board: Size }
     /** A `<style>` sheet closed, bringing the rules so far to `rules`. */
     | { kind: "styles"; rules: number }
-    /** A shape read and planned: its outline's points, what the planner made of it, and the strokes kept, their widths and pens. */
-    | { kind: "shape"; tag: string; points: number; how: PlanHow | null; strokes: number; widths: [number, number] | null; pens: string[]; photoPen: boolean }
+    /** A shape read and planned: what the planner made of it, the strokes kept, and their pens. */
+    | { kind: "shape"; tag: string; how: PlanHow | null; strokes: number; pens: string[] }
     /** An element that draws nothing, such as a `<use>` of a shape never made. */
     | { kind: "blank"; tag: string }
-    /** A line of text placed as a label, at the size the picture writes it and the size it is placed at. */
-    | { kind: "label"; text: string; written: number; size: number; fit: LabelFit }
+    /** A line of text placed as a label, at the size it is placed at. */
+    | { kind: "label"; text: string; size: number; fit: LabelFit }
     /** A line of text the planner left out, and why. */
     | { kind: "unlabelled"; text: string; how: PlanHow | null }
     /** The photo's verdict on a shape: no ink along it at all, only its edge inked, or some of its lines without ink. */
     | { kind: "photo"; tag: string; verdict: "dropped" | "outline" | "trimmed" }
     /** Strokes left out as they lie on ones already drawn. */
     | { kind: "repeat"; tag: string; strokes: number }
-    /** A line of text left out: written twice in one place, written again smaller elsewhere (see `copies`), or over words already written. */
-    | { kind: "restated"; text: string; how: "twin" | "copy" | "over" }
+    /** A line the word reader read from the photo, placed as a label: how sure it is of its letters, and the size it is placed at. */
+    | { kind: "read"; text: string; sureness: number; size: number; fit: LabelFit }
+    /** A read line on the board whose words the model's text mended, where the reader doubted a letter (see `words.ts`). */
+    | { kind: "mended"; was: string; now: string }
+    /**
+     * A line of text left out: written twice in one place, written again smaller elsewhere (see `copies`), over words
+     * already written, where the word reader read the line already, or where it read other letters (see `words.ts`).
+     */
+    | { kind: "restated"; text: string; how: "twin" | "copy" | "over" | "read" | "unlike" | "unseen" }
     /** A shape whose strokes look like writing, held for a few elements in case a label lands on it (see `lettering.ts`). */
     | { kind: "held"; tag: string; strokes: number }
     /** Held strokes drawn after all: no label landed on them in time, or the SVG ended. */
@@ -44,7 +50,8 @@ export type SketchEvent =
     /** A photo's sheet found, covering `share` of the drawing. */
     | { kind: "sheet"; share: number }
     /** The loop guard tripped: how the model got stuck, the element that showed it, and the character the SVG is cut at. */
-    | { kind: "rut"; rut: Rut["kind"]; tag: string | null; at: number }
+    /** The model got stuck: the SVG is cut at `at`, inside a tag that is then ended if `short`. */
+    | { kind: "rut"; rut: Rut["kind"]; tag: string | null; at: number; short: boolean }
     /** The root `<svg>` closed after `elements` elements. */
     | { kind: "closed"; elements: number };
 
@@ -65,25 +72,13 @@ export const tagName = (raw: string | null): string | null => {
 
 export const sizeOf = (box: Size): Size => ({ width: box.width, height: box.height });
 
-export const shapeEvent = (
-    tag: string,
-    shape: ShapePrimitive,
-    how: PlanHow | null,
-    strokes: readonly Stroke[],
-    photoPens: ReadonlyMap<Paint, Pen> | undefined
-): SketchEvent => {
-    const widths = strokes.map((s) => s.width);
-    return {
-        kind: "shape",
-        tag,
-        points: shape.outline.reduce((n, line) => n + line.points.length, 0),
-        how,
-        strokes: strokes.length,
-        widths: widths.length > 0 ? [Math.min(...widths), Math.max(...widths)] : null,
-        pens: [...new Set(strokes.map((s) => s.color))].slice(0, MAX_PENS),
-        photoPen: (photoPens?.size ?? 0) > 0,
-    };
-};
+export const shapeEvent = (tag: string, how: PlanHow | null, strokes: readonly Stroke[]): SketchEvent => ({
+    kind: "shape",
+    tag,
+    how,
+    strokes: strokes.length,
+    pens: [...new Set(strokes.map((s) => s.color))].slice(0, MAX_PENS),
+});
 
 /** What the photo did to a primitive it changed (see `PhotoInk.check`). */
 export const photoEvent = (tag: string, found: Primitive, checked: Primitive | null): SketchEvent => ({
@@ -101,15 +96,23 @@ const fitOf = (before: Label, after: Label, paragraph: boolean): LabelFit =>
             ? "paragraph"
             : "kept";
 
+/** The event for a read line placed as `after`, planned as `before`. */
+export const readEvent = (before: Label, after: Label, sureness: number): SketchEvent => ({
+    kind: "read",
+    text: after.text,
+    sureness,
+    size: after.fontSize,
+    fit: fitOf(before, after, false),
+});
+
 /**
  * Events for the lines of one text: each placed line and how it fit in,
- * and each left out as restating words already placed. `written` is the
- * size the picture writes each line at, `under` each line before clearing,
- * `keep` which lines stay, and `placed` the kept lines as cleared.
+ * and each left out as restating words already placed. `under` is each
+ * line before clearing, `keep` which lines stay, and `placed` the kept
+ * lines as cleared.
  */
 export const lineEvents = (
     lines: readonly Label[],
-    written: readonly number[],
     under: readonly Label[],
     keep: readonly boolean[],
     placed: readonly Label[],
@@ -119,6 +122,6 @@ export const lineEvents = (
     return lines.map((line, i): SketchEvent => {
         if (!keep[i]) return { kind: "restated", text: line.text, how: "over" };
         const after = placed[next++];
-        return { kind: "label", text: after.text, written: written[i], size: after.fontSize, fit: fitOf(under[i], after, paragraph) };
+        return { kind: "label", text: after.text, size: after.fontSize, fit: fitOf(under[i], after, paragraph) };
     });
 };
