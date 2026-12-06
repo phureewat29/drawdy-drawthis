@@ -114,7 +114,8 @@ shapes are down within about 5.
 2. The model often declares a square canvas, the padded 2048 square scaled
    down, and draws the picture centred in it. When the canvas is square and
    the picture is not, the centred box with the picture's proportions is
-   what maps onto the frame; anything in the bars is clipped away.
+   what maps onto the frame; anything in the bars is clipped away. A canvas
+   that gives only its width, or only its height, is taken to be square.
 3. The scene reader resolves styles (inheritance, `<style>` sheets with tag,
    class and id selectors, `style` attributes, opacity), transforms, `use`,
    symbols, nested `svg` and markers, and turns
@@ -252,12 +253,36 @@ shapes are down within about 5.
 7. The driver adds strokes in batches every 350 ms, grouped by one
    `groupId` and tagged in `meta.drawThis`. Each batch is one undo step.
 
-The model sometimes goes round in circles: it writes the same element 8
-times in its last 60, or one tag runs past 3,000 characters (real ones stay
-under about 1,500). The driver then cuts its SVG back to just before the
-repeat, keeping one copy, and has the model carry on from there with that
-SVG as the start of its answer, 0.3 hotter each time. After two retries it
-stops the drawing.
+The model sometimes gets stuck. `src/lib/draw/loops.ts` watches for three
+signs of it:
+
+- **Copies.** It writes 8 copies of one element in its last 60, or 2,000
+  characters of copies back to back, for a loop that takes many elements
+  to come round. Real pictures have up to 6 copies of one element and runs
+  under 1,000 characters. Two elements are copies when they match once
+  names such as `id` and `class` are dropped, with numbers one unit apart
+  on a 1024 canvas taken as the same, inside matching opening tags. So
+  `note2`, `note3` and so on with one shape are copies, but a list's
+  checkboxes, a table's rows and one symbol used in many places are not.
+- **One endless tag.** A tag runs past 3,000 characters (real ones stay
+  under about 1,500).
+- **Nothing drawn.** It writes 16,000 characters with nothing drawn,
+  counting from the last thing drawn or the end of `<defs>`. Photos of
+  notes and plans stay under about 2,500, but a picture's `<defs>` can run
+  to 13,000 with a set of glyphs or dozens of gradients, so this only backs
+  up the copies.
+
+A dense whiteboard once kept the model in `<defs>` for 2 minutes 40
+seconds, writing the same note over and over under a new `id`, with
+nothing drawn; the copy check now stops it 2,500 characters in.
+
+The driver then cuts the SVG back to just before the trouble and has the
+model carry on from there with that SVG as the start of its answer, 0.3
+hotter each time. After a loop one copy stays. A cut inside `<defs>` closes
+it, so the model has to draw next; when nothing gets drawn there, the cut
+goes before the first child that copies an earlier one, or else after the
+last whole child. When nothing gets drawn elsewhere, the cut goes back to
+just after the last thing drawn. After two retries it stops the drawing.
 
 **Placement.** The drawing gets the picture's size and goes to its right,
 top-aligned, with a gap of 8% of the picture's size. Anything in the way
@@ -298,7 +323,8 @@ src/
                        the driver serializes into the webview
   shared/              driver ⇄ webview protocol, icons
   lib/svg/             streaming SVG parser and scene reader
-  lib/draw/            stroke planning, hatching, geometry, elements
+  lib/draw/            stroke planning, hatching, geometry, elements,
+                       the watch for a stuck model
   lib/                 placement, fp and guard helpers
 scripts/               marketplace check, preview server, icons, render
 assets/icon.png        the app icon's source artwork (256 px, under the

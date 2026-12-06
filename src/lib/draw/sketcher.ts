@@ -9,6 +9,7 @@ import { createSceneReader } from "../svg/scene.ts";
 import { length } from "../svg/shapes.ts";
 import { fitViewBox, parseViewBox, type Matrix, type ViewBox } from "../svg/transform.ts";
 import type { Rect } from "./geometry.ts";
+import { createLoopGuard, type Rut } from "./loops.ts";
 import { createPhotoInk, type Photo, type PhotoInk } from "./photo.ts";
 import { clearOf, inkOf, penUnit, planPrimitive, restates, sheetOf, surfaceOf, WHITE_PAPER, type BoardTheme, type Ink, type Label, type Plan, type Sheet, type Stroke } from "./plan.ts";
 
@@ -27,12 +28,8 @@ export type Sketcher = {
     drawing: () => Rect | null;
     /** Elements drawn so far. */
     elements: () => number;
-    /** Whether the model is writing the same elements over and over. */
-    repeating: () => boolean;
-    /** The opening tag it keeps repeating, once `repeating`. */
-    repeated: () => string | null;
-    /** Whether the model has gone on writing one tag far longer than any real one. */
-    runaway: () => boolean;
+    /** Where the model got stuck, if it did; nothing after that is drawn (see `createLoopGuard`). */
+    rut: () => Rut | null;
     /** Whether the SVG has ended. */
     finished: () => boolean;
 };
@@ -41,20 +38,13 @@ export type Sketcher = {
 const DEFAULT_CANVAS = 2048;
 /** How far curves may stray when flattened, in reference pixels. */
 const TOLERANCE = 0.35;
-const REPEAT_WINDOW = 60;
-const REPEAT_LIMIT = 8;
-/**
- * Characters one tag may run to before it counts as a loop inside it, such
- * as one curve written over and over in a single path. Real tags stay under
- * about 1,500.
- */
-const RUNAWAY_TAG = 3000;
 
 const canvasOf = (root: SvgNode): ViewBox => {
     const vb = parseViewBox(root.attrs.viewBox);
     if (vb) return vb;
-    const width = length(root.attrs.width, DEFAULT_CANVAS) || DEFAULT_CANVAS;
-    const height = length(root.attrs.height, DEFAULT_CANVAS) || DEFAULT_CANVAS;
+    // The model's canvas is square, so a size it gives for one side holds for the other.
+    const width = length(root.attrs.width) || length(root.attrs.height) || DEFAULT_CANVAS;
+    const height = length(root.attrs.height) || width;
     return { x: 0, y: 0, width, height };
 };
 
@@ -76,23 +66,6 @@ export const pictureArea = (canvas: ViewBox, aspect: number): ViewBox => {
     return { x: canvas.x + (canvas.width - width) / 2, y: canvas.y + (canvas.height - height) / 2, width, height };
 };
 
-/**
- * Where to pick up after the model loops on `repeated` (an opening tag):
- * just before the second copy in the run of copies at the end, so one copy
- * stays and everything after it goes. The run is the copies spaced about as
- * closely as the last two; earlier copies are the picture's own. Null when
- * there is no run to cut.
- */
-export const resumePoint = (svg: string, repeated: string): number | null => {
-    const at: number[] = [];
-    for (let i = svg.indexOf(repeated); i >= 0; i = svg.indexOf(repeated, i + 1)) at.push(i);
-    if (at.length < 2) return null;
-    const period = at[at.length - 1] - at[at.length - 2];
-    let first = at.length - 2;
-    while (first > 0 && at[first] - at[first - 1] <= 2 * period + 40) first--;
-    return at[first + 1];
-};
-
 export const createSketcher = (options: SketchOptions): Sketcher => {
     const { frame } = options;
     let rootMatrix: Matrix | null = null;
@@ -104,8 +77,7 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
     let surface = WHITE_PAPER;
     /** The photo's lit sheets so far (see `sheetOf`). */
     const sheets: Sheet[] = [];
-    const recent: string[] = [];
-    let repeated: string | null = null;
+    const guard = createLoopGuard();
 
     const stream = createSvgStream((root) => {
         const canvas = pictureArea(canvasOf(root), frame.width / frame.height);
@@ -122,10 +94,6 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
         photoInk = options.photo ? createPhotoInk(options.photo, drawing) : null;
     });
 
-    const signature = (node: SvgNode) => node.raw + (node.name === "text" ? JSON.stringify(node.children.map((c) => c.text)) : "");
-
-    /** Characters since the last tag ended. */
-    let inTag = 0;
     /** Labels placed so far, so the same words written twice in one place (a shadow, a slip) go down once. */
     const placed: Label[] = [];
     /** Where the picture wrote each placed label, before clearing moved it. */
@@ -143,19 +111,13 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
         placed.some((p) => p.text === label.text && Math.hypot(p.x - label.x, p.y - label.y) < 0.5 * label.fontSize);
 
     const feed = (chunk: string): Plan => {
-        const end = chunk.lastIndexOf(">");
-        inTag = end >= 0 ? chunk.length - end - 1 : inTag + chunk.length;
         const strokes: Stroke[] = [];
         const labels: Label[] = [];
+        // What the model writes once stuck is cut away, so it is not drawn; the chunk that shows it may draw one copy too many.
+        if (guard.rut()) return { strokes, labels };
+        guard.feed(chunk);
         for (const node of stream.feed(chunk)) {
             if (!reader || !drawing) continue;
-            const sig = signature(node);
-            recent.push(sig);
-            if (recent.length > REPEAT_WINDOW) recent.shift();
-            if (recent.filter((r) => r === sig).length >= REPEAT_LIMIT) {
-                repeated = node.raw;
-                break;
-            }
             const area = drawing;
             /** This element's labels: the lines of one text, cleared together. */
             const lines: Label[] = [];
@@ -189,9 +151,7 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
         feed,
         drawing: () => drawing,
         elements: () => count,
-        repeating: () => repeated !== null,
-        repeated: () => repeated,
-        runaway: () => inTag > RUNAWAY_TAG,
+        rut: guard.rut,
         finished: () => stream.finished(),
     };
 };

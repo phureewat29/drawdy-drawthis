@@ -17,8 +17,9 @@
   lightened or darkened just enough to show.
 - Even pen widths. Pens grow gently with the picture's size, and a stroke
   keeps its width from end to end.
-- When the model goes round in circles, it is set back to just before the
-  repeat to carry on, up to two times.
+- When the model goes round in circles, even with a new name on each copy,
+  or writes on with nothing to draw, it is set back to just before to carry
+  on, up to two times.
 - A simple panel: **Draw This!**, then **Stop** or **Remove**. Right-click a
   picture for **Extension → Draw This!**.
 - Runs in your browser after a one-time download of about 2.5 GB, which

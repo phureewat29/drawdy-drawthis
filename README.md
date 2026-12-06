@@ -90,9 +90,9 @@ You can also right-click a picture and choose **Extension → Draw This!**.
 - The drawing's strokes are grouped: click one to select them all.
 - Undo takes the drawing away a few strokes at a time, in the batches they
   arrived in.
-- If the model starts going round in circles, Draw This! sets it back to
-  just before the repeat and lets it carry on. After two tries, it stops
-  there.
+- If the model starts going round in circles, or writes on with nothing to
+  draw, Draw This! sets it back to just before and lets it carry on. After
+  two tries, it stops there.
 - The model gives its memory back after 15 minutes without a drawing.
 - To free the 2.5 GB, click **Remove download** at the bottom of the panel.
 

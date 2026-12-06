@@ -1,7 +1,8 @@
 import type { DrawdyElementSchema } from "@drawdy/driver-protocol";
 import { labelElement, strokeElement, type Tag } from "../lib/draw/elements.ts";
 import type { BoardTheme, Plan } from "../lib/draw/plan.ts";
-import { createSketcher, resumePoint, type Sketcher } from "../lib/draw/sketcher.ts";
+import { resume } from "../lib/draw/loops.ts";
+import { createSketcher, type Sketcher } from "../lib/draw/sketcher.ts";
 import { serial } from "../lib/fp.ts";
 import { placeBeside, union, type Rect } from "../lib/place.ts";
 import type { RunInfo, Tone } from "../shared/protocol.ts";
@@ -36,7 +37,7 @@ const FLUSH_EVERY_MS = 350;
 const MAX_BATCH = 400;
 /** The panel hears about progress at most this often. */
 const REPORT_EVERY_MS = 300;
-/** Times a model that loops is set back on track, from just before the loop, before the drawing stops. */
+/** Times a stuck model is set back on track, from just before it got stuck, before the drawing stops. */
 const RETRIES = 2;
 
 const isFinite2 = ([x, y]: readonly [number, number]) => Number.isFinite(x) && Number.isFinite(y);
@@ -204,21 +205,19 @@ export const createRunner = (deps: RunnerDeps): Runner => {
                     take(sketcher.feed(text));
                     run.info.shapes = sketcher.elements();
                     tell();
-                    // The model is done once the SVG closes, and going in circles
-                    // if it writes the same elements again and again, or one without end.
-                    if (sketcher.finished() || sketcher.repeating() || sketcher.runaway()) engine.stop(run.generation);
+                    // The model is done once the SVG closes, and stuck if it writes the same
+                    // elements again and again, one without end, or on with nothing drawn.
+                    if (sketcher.finished() || sketcher.rut()) engine.stop(run.generation);
                 },
                 onDone: ({ stopped }) => {
-                    const looped = sketcher?.repeated() ?? null;
-                    const runaway = sketcher?.runaway() ?? false;
-                    if ((looped || runaway) && !run.stopRequested) {
-                        // Back to just before the loop, sampling more freely. A runaway
-                        // tag is still open: its "<" is the last one written.
-                        const start = looped ? resumePoint(written, looped) : written.lastIndexOf("<");
-                        const cut = attempt < RETRIES && start !== null && start > 0 ? start : null;
-                        if (cut === null) return void end("stopped", "Stopped when the model began repeating itself.");
+                    const rut = sketcher?.rut() ?? null;
+                    if (rut && !run.stopRequested) {
+                        // Back to just before it got stuck, sampling more freely.
+                        if (attempt >= RETRIES || rut.at <= 0) {
+                            return void end("stopped", rut.kind === "stall" ? "Stopped when the model kept writing without drawing." : "Stopped when the model began repeating itself.");
+                        }
                         attempt++;
-                        written = written.slice(0, cut);
+                        written = resume(written, rut);
                         run.generation = `${runId}:${attempt}`;
                         void generate(written).catch(fail);
                     } else if (run.stopRequested) {

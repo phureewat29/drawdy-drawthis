@@ -5,9 +5,10 @@
  * reported twice or half-read.
  */
 
+/** Tags carry where they sit in all the text fed so far: `at` is their "<", `end` just past their ">". */
 export type XmlEvent =
-    | { kind: "open"; name: string; attrs: Record<string, string>; selfClosing: boolean; raw: string }
-    | { kind: "close"; name: string }
+    | { kind: "open"; name: string; attrs: Record<string, string>; selfClosing: boolean; raw: string; at: number; end: number }
+    | { kind: "close"; name: string; at: number; end: number }
     | { kind: "text"; text: string };
 
 const NAMED_ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
@@ -75,9 +76,13 @@ export type XmlTokenizer = {
 
 export const createXmlTokenizer = (): XmlTokenizer => {
     let buffer = "";
+    /** Characters fed before `buffer` starts. */
+    let offset = 0;
 
     const feed = (chunk: string): XmlEvent[] => {
         buffer += chunk;
+        // Every event ends at a "<" or a ">": without one, nothing new can end, so a long tag is not scanned again.
+        if (!chunk.includes("<") && !chunk.includes(">")) return [];
         const events: XmlEvent[] = [];
         let i = 0;
         const consumeUntil = (marker: string, from: number): number => {
@@ -120,7 +125,7 @@ export const createXmlTokenizer = (): XmlTokenizer => {
             if (end < 0) break;
             const raw = buffer.slice(i, end + 1);
             if (raw[1] === "/") {
-                events.push({ kind: "close", name: raw.slice(2, -1).trim() });
+                events.push({ kind: "close", name: raw.slice(2, -1).trim(), at: offset + i, end: offset + end + 1 });
             } else {
                 const body = raw.slice(1, -1);
                 const selfClosing = body.trimEnd().endsWith("/");
@@ -133,11 +138,14 @@ export const createXmlTokenizer = (): XmlTokenizer => {
                         attrs: parseAttributes(inner.slice(nameMatch[0].length)),
                         selfClosing,
                         raw,
+                        at: offset + i,
+                        end: offset + end + 1,
                     });
                 }
             }
             i = end + 1;
         }
+        offset += i;
         buffer = buffer.slice(i);
         return events;
     };

@@ -3,7 +3,7 @@ import { clipPolygon, clipPolyline, forSpline, simplify, type Point } from "./ge
 import { hatch } from "./hatch.ts";
 import { ADAPTIVE_INK, legible, penFor } from "./color.ts";
 import { penUnit, planPrimitive, surfaceOf, type PlanOptions } from "./plan.ts";
-import { createSketcher, pictureArea, resumePoint } from "./sketcher.ts";
+import { createSketcher, pictureArea } from "./sketcher.ts";
 
 const square = (x: number, y: number, size: number): Point[] => [
     [x, y],
@@ -376,11 +376,21 @@ describe("sketcher", () => {
         expect(pictureArea({ x: 0, y: 0, width: 100, height: 100 }, 0.5)).toEqual({ x: 25, y: 0, width: 50, height: 100 });
     });
 
+    it("takes a canvas with only one side's size to be square", () => {
+        const frame = { x: 0, y: 0, width: 300, height: 200 };
+        for (const root of [`<svg width="1024">`, `<svg height="1024">`]) {
+            const sketcher = createSketcher({ frame, theme: "light" });
+            sketcher.feed(root);
+            expect(sketcher.drawing()).toEqual(frame);
+        }
+    });
+
     it("notices the model repeating itself", () => {
         const sketcher = createSketcher({ frame: FRAME, theme: "light" });
         sketcher.feed(`<svg viewBox="0 0 10 10">` + `<path d="M1 1L5 5" stroke="red"/>`.repeat(12));
-        expect(sketcher.repeating()).toBe(true);
-        expect(sketcher.repeated()).toBe(`<path d="M1 1L5 5" stroke="red"/>`);
+        expect(sketcher.rut()).toMatchObject({ kind: "repeat", tag: `<path d="M1 1L5 5" stroke="red"/>` });
+        // Nothing after a rut is drawn: it is cut away.
+        expect(sketcher.feed(`<path d="M1 9L9 1" stroke="red"/>`).strokes).toHaveLength(0);
     });
 
     it("draws a photographed board's writing, without its frame, tray or the wall around it", () => {
@@ -492,23 +502,13 @@ describe("sketcher", () => {
 
     it("notices one tag that never ends", () => {
         const sketcher = createSketcher({ frame: FRAME, theme: "light" });
-        sketcher.feed(`<svg viewBox="0 0 1024 1024"><path d="M97 217`);
-        for (let i = 0; i < 150; i++) sketcher.feed(`Q101 213 107 216L111 220`);
-        expect(sketcher.runaway()).toBe(true);
         // A long tag that ends is fine.
-        sketcher.feed(`Z"/>`);
-        expect(sketcher.runaway()).toBe(false);
-    });
-
-    it("picks up after a loop with one copy kept, and the picture's own copies too", () => {
-        const box = `<path d="M0 0H9V9Z" stroke="#333"/>`;
-        const star = `<path d="M5 0 9 9 0 3Z" stroke="green"/>`;
-        // Two boxes the picture has, a star, then the star over and over.
-        const svg = `<svg>\n  ${box}\n  <text x="1" y="2">hi</text>\n  ${box}\n  ${star}\n` + `  ${star}\n`.repeat(9) + `  <pa`;
-        const cut = resumePoint(svg, star)!;
-        expect(svg.slice(0, cut).split(star)).toHaveLength(2);
-        expect(svg.slice(0, cut).split(box)).toHaveLength(3);
-        expect(svg.slice(cut).startsWith(star)).toBe(true);
-        expect(resumePoint(`<svg>${box}`, box)).toBeNull();
+        const svg = `<svg viewBox="0 0 1024 1024"><path d="M97 217${"L111 220".repeat(150)}Z"/>`;
+        sketcher.feed(svg);
+        expect(sketcher.rut()).toBeNull();
+        sketcher.feed(`<path d="M97 217`);
+        for (let i = 0; i < 150; i++) sketcher.feed(`Q101 213 107 216L111 220`);
+        // The model picks up again where that tag began.
+        expect(sketcher.rut()).toMatchObject({ kind: "runaway", at: svg.length });
     });
 });

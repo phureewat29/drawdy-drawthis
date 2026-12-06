@@ -96,9 +96,9 @@ const streamed = (text: string) => {
         strokes.push(...plan.strokes);
         labels.push(...plan.labels);
         i += n;
-        if (sketcher.repeating()) break;
+        if (sketcher.rut()) break;
     }
-    return { strokes, labels, ms: performance.now() - started, elements: sketcher.elements(), drawing: sketcher.drawing(), repeating: sketcher.repeating() };
+    return { strokes, labels, ms: performance.now() - started, elements: sketcher.elements(), drawing: sketcher.drawing(), rut: sketcher.rut() };
 };
 
 for (const file of files) {
@@ -117,7 +117,7 @@ for (const file of files) {
     }
     const r = streamed(text);
     const points = r.strokes.reduce((s, st) => s + st.points.length, 0);
-    counts.push(`${r.strokes.length} strokes, ${points} pts, ${r.labels.length} labels, ${r.ms.toFixed(0)} ms${r.repeating ? " (REPEATING)" : ""}`);
+    counts.push(`${r.strokes.length} strokes, ${points} pts, ${r.labels.length} labels, ${r.ms.toFixed(0)} ms${r.rut ? ` (${r.rut.kind.toUpperCase()} at ${r.rut.at})` : ""}`);
     panels.push(`<g transform="translate(620 0)">${r.strokes.map(strokeSvg).join("")}${r.labels.map(labelSvg).join("")}</g>`);
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${2 * 620 - 20}" height="600"><rect x="620" width="600" height="600" fill="${BOARD}"/>${panels.join("")}</svg>`;
     const name = basename(file, ".svg");

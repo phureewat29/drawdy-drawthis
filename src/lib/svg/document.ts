@@ -22,7 +22,7 @@ export type SvgNode = {
 };
 
 /** Containers whose content is never drawn where it stands. */
-const NOT_RENDERED = new Set([
+export const NOT_RENDERED = new Set([
     "defs",
     "clipPath",
     "mask",
@@ -40,7 +40,8 @@ const NOT_RENDERED = new Set([
     "foreignObject",
 ]);
 
-const DRAWABLE = new Set([...SHAPE_ELEMENTS, "text", "use"]);
+/** Elements that put something on the page. */
+export const DRAWABLE = new Set([...SHAPE_ELEMENTS, "text", "use"]);
 
 /** Elements whose text content is drawn. */
 const TEXTUAL = new Set(["text", "tspan", "textPath"]);
