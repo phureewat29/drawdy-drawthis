@@ -40,7 +40,9 @@
   keeps drawing over the same spot, even inside one long line, scribbles a
   line of text as one squiggle over and over, or writes on with nothing to
   draw, even copies of shapes it never made, it is set back to just before
-  to carry on, up to two times at one place and six in all.
+  to carry on, up to two times at one place and six in all. A line it runs
+  on with, step after even step to the picture's edge, is cut where those
+  steps began.
 - A simple panel: **Draw This!**, then **Stop** or **Remove**. Right-click a
   picture for **Extension → Draw This!**.
 - A live log under **Stop** shows each step of a drawing as it happens: the

@@ -2,11 +2,11 @@
  * What the sketcher reads and decides as the model writes, as events for
  * the live feed: each SVG element and what it became, what the photo, the
  * checks for repeats and for words written twice left out or held back,
- * and where the loop guard cut. Builders
+ * and where a run-on or the loop guard cut. Builders
  * here only count what the sketcher already has; they never walk points.
  */
 
-import type { Primitive } from "../svg/scene.ts";
+import type { Primitive, ShapePrimitive } from "../svg/scene.ts";
 import type { Rut } from "./loops.ts";
 import type { Label, PlanHow, Stroke } from "./plan.ts";
 
@@ -30,6 +30,8 @@ export type SketchEvent =
     | { kind: "unlabelled"; text: string; how: PlanHow | null }
     /** The photo's verdict on a shape: no ink along it at all, only its edge inked, or some of its lines without ink. */
     | { kind: "photo"; tag: string; verdict: "dropped" | "outline" | "trimmed" }
+    /** A line cut where the model ran on with it to the picture's edge (see `runon.ts`), and the points cut away. */
+    | { kind: "ranOn"; tag: string; points: number }
     /** Strokes left out as they lie on ones already drawn. */
     | { kind: "repeat"; tag: string; strokes: number }
     /** A line the word reader read from the photo, placed as a label: how sure it is of its letters, and the size it is placed at. */
@@ -71,6 +73,11 @@ export const tagName = (raw: string | null): string | null => {
 };
 
 export const sizeOf = (box: Size): Size => ({ width: box.width, height: box.height });
+
+const pointsIn = (shape: ShapePrimitive) => shape.outline.reduce((n, line) => n + line.points.length, 0);
+
+/** What cutting a line's run-on took from a shape as the model wrote it (see `withoutRunOns`). */
+export const ranOnEvent = (tag: string, written: ShapePrimitive, own: ShapePrimitive): SketchEvent => ({ kind: "ranOn", tag, points: pointsIn(written) - pointsIn(own) });
 
 export const shapeEvent = (tag: string, how: PlanHow | null, strokes: readonly Stroke[]): SketchEvent => ({
     kind: "shape",

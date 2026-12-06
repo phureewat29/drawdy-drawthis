@@ -5,15 +5,16 @@
  */
 
 import { createSvgStream } from "../svg/document.ts";
-import { createSceneReader } from "../svg/scene.ts";
+import { createSceneReader, type Primitive } from "../svg/scene.ts";
 import { canvasOf, fitViewBox, type Matrix, type ViewBox } from "../svg/transform.ts";
 import type { Reading } from "../read/reading.ts";
-import { lineEvents, photoEvent, readEvent, shapeEvent, sizeOf, tagName, type SketchEvent } from "./events.ts";
+import { lineEvents, photoEvent, ranOnEvent, readEvent, shapeEvent, sizeOf, tagName, type SketchEvent } from "./events.ts";
 import type { Rect } from "./geometry.ts";
 import { createLettering, type Judgement, type Lettering, type Place } from "./lettering.ts";
 import { createLoopGuard, type Rut } from "./loops.ts";
 import { createPhotoInk, type Photo, type PhotoInk } from "./photo.ts";
 import { createRepeats, type Repeats } from "./repeats.ts";
+import { withoutRunOns } from "./runon.ts";
 import { clearOf, copies, followParagraph, inkOf, penUnit, planPrimitive, restates, sheetOf, surfaceOf, WHITE_PAPER, type BoardTheme, type Ink, type Label, type Plan, type PlanHow, type Sheet, type Stroke } from "./plan.ts";
 import { createWords, type Mend, type ReadText, type Words } from "./words.ts";
 
@@ -171,6 +172,14 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
         emit?.({ kind: "mended", was: was.placed.text, now: text });
         return [{ line, text }];
     };
+    /** A primitive as far as it is the picture's own: a line stands up to where the model ran on with it (see `runon.ts`). */
+    const ownOf = (drawn: Primitive, tag: string, picture: Rect): Primitive => {
+        if (drawn.kind !== "shape") return drawn;
+        const own = withoutRunOns(drawn, picture);
+        if (own !== drawn) emit?.(ranOnEvent(tag, drawn, own));
+        return own;
+    };
+
     /** Where a read line's handwriting is: its box, with letters of the size the line is written at. */
     const handwritingOf = ({ text, box }: ReadText): Place => ({
         text: text.text,
@@ -241,7 +250,8 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
             const made: Stroke[] = [];
             const primitives = reader.primitivesOf(node);
             if (primitives.length === 0) emit?.({ kind: "blank", tag: node.name });
-            for (const found of primitives) {
+            for (const drawn of primitives) {
+                const found = ownOf(drawn, node.name, area);
                 // A surface is drawn against the one beneath it; what follows sits on it.
                 const [laid, sheet] = [surfaceOf(found, area, surface), sheetOf(found, area, surface)];
                 // Once the picture draws on its backdrop, the sheets are known, and the read lines go on them.

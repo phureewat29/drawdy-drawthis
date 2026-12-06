@@ -640,6 +640,17 @@ it again. The read lines go on at the first shape drawn on the backdrop,
 which a cut may take away: the new sketcher is told they are on the board,
 or it would write them all a second time.
 
+One sign needs no retry. Stuck on one step, the model writes point after
+point the same step apart until its line would leave the picture: a
+chart's line once ran on from the chart to the board's left edge, through
+every note on the way. `src/lib/draw/runon.ts` cuts such a line where the
+even steps begin. A run-on is 8 steps or more, each within a tenth of the
+last one's length of it, that end a line where one step more would leave
+the picture. The model also traces a real straight edge in even steps, up
+to 11 of them in 210 saved drawings, but those lines end inside the
+picture. There the rule cut the two run-ons, of 37 steps and 55, and no
+other line.
+
 **Placement.** The drawing gets the picture's size and goes to its right,
 top-aligned, with a gap of 8% of the picture's size. Anything in the way
 pushes it further right (frames don't count, their contents do). The camera

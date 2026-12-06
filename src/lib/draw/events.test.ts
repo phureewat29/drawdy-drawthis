@@ -80,6 +80,15 @@ describe("sketcher events", () => {
         expect(ofKind(events, "label").map((l) => l.text)).toEqual(["Find the underlying issue", "Step 2"]);
     });
 
+    it("tells of a line cut where the model ran on with it", () => {
+        const curve = "90 20 80 30 72 42 66 56";
+        const runOn = Array.from({ length: 16 }, (_, i) => `${62 - 4 * i} 58`).join(" ");
+        const events = eventsOf(`<svg viewBox="0 0 100 100"><path d="M${curve} ${runOn}" fill="none" stroke="#000"/></svg>`);
+        // The line keeps the point its even steps set out from.
+        expect(ofKind(events, "ranOn")).toEqual([{ kind: "ranOn", tag: "path", points: 15 }]);
+        expect(ofKind(events, "shape")).toMatchObject([{ tag: "path", strokes: 1 }]);
+    });
+
     it("keeps short labels a picture repeats, and long ones written again as large", () => {
         const events = eventsOf(
             `<svg viewBox="0 0 600 600"><text x="40" y="100" font-size="20">Step 1</text><text x="40" y="300" font-size="12">Step 1</text>` +

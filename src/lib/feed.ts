@@ -171,6 +171,8 @@ export const formatEvent = (e: FeedEvent): { kind: FeedKind; text: string } | nu
             return { kind: "skip", text: `${quote(e.text)} ${e.how ? LEFT_OUT[e.how] : "left out"}` };
         case "photo":
             return { kind: "photo", text: `${e.tag}: ${PHOTO[e.verdict]}` };
+        case "ranOn":
+            return { kind: "loop", text: `${e.tag}: ran on, ${plural(e.points, "point")} cut` };
         case "repeat":
             return { kind: "skip", text: `${e.tag}: ${plural(e.strokes, "stroke")} drawn already` };
         case "restated":
