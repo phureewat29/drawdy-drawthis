@@ -273,22 +273,23 @@ shapes are down within about 5.
    Drawdy's handwriting font is wider than most picture fonts, so each
    label is fitted to the room its words take in the picture: its
    `textLength`, or 0.55 em a character (a full em for CJK). Widths come
-   from the font's own advance table. The first text of each size sets the
-   scale for that size, so the lines of a list or a note match; no label
-   shrinks below 70%. A label that still touches a label or stroke placed
-   before it moves up to 0.8 em sideways or 0.4 em up or down, then
-   shrinks to 70% about its middle. If neither alone clears it, it shrinks
-   and moves at once, within the same limits: that fits words that barely
-   fit the bubble or box they sit in, and parts a note from one beside it
-   that the model wrote it into. A small mark beside a big word only (an
-   exponent, a degree sign) is left where it is, and so is a label that
-   only touches a speck, a stroke under half an em both ways, such as a
-   dot or a stray tick. If nothing clears both,
-   it clears the other labels, over as few strokes as it can, since words
-   over words read worst. Strokes the model draws later can't be known
-   yet, so a label may still end up under an arrow drawn after it. The
-   lines of one note move and shrink as one, so they keep their size,
-   spacing and left edge, and never push each other.
+   from the font's own advance table. The first text of each size sets
+   the scale for that size, so the lines of a list or a note match; no
+   label shrinks below 70%. A label that still touches a label or stroke
+   placed before it moves up to 0.8 em sideways or 0.4 em up or down,
+   then shrinks to 70%: toward the edge it is anchored by first, so a
+   list's line keeps the list's edge, then about its middle. If neither
+   alone clears it, it shrinks and moves at once, within the same
+   limits: that fits words that barely fit the bubble or box they sit
+   in, and parts a note from one beside it that the model wrote it into.
+   A small mark beside a big word only (an exponent, a degree sign) is
+   left where it is, and so is a label that only touches a speck, a
+   stroke under half an em both ways, such as a dot or a stray tick. If
+   nothing clears both, it clears the other labels, over as few strokes
+   as it can, since words over words read worst. Strokes the model draws
+   later can't be known yet, so a label may still end up under an arrow
+   drawn after it. The lines of one note move and shrink as one, so they
+   keep their size, spacing and left edge, and never push each other.
 
    The model also writes a paragraph or list as one `<text>` a line. A
    line is taken as the next line of the one above it when they share a
@@ -310,12 +311,13 @@ shapes are down within about 5.
    left out when clearing can't move it off the words before it and,
    where the picture puts them, half or more of its letters lie under
    theirs, or it covers half of one of them. Only labels of about the
-   same size count (within 1.3 times): a second reading of the same
-   writing comes out the same size, while a small degree sign or
-   superscript beside a big number sits in its box by right. A list's
-   lines, even 0.65 em apart, overlap well under half and stay, and a
-   line written again sits less than 0.55 em from the one it repeats, so
-   it is never taken for the next line of a paragraph.
+   same size count (within 1.3 times), or labels that share most words
+   (60% of the shorter one's): a second reading of the same writing
+   comes out the same size or says the same words, while a small degree
+   sign or superscript beside a big number sits in its box by right. A
+   list's lines, even 0.65 em apart, overlap well under half and stay,
+   and a line written again sits less than 0.55 em from the one it
+   repeats, so it is never taken for the next line of a paragraph.
 7. The driver adds strokes in batches every 350 ms, grouped by one
    `groupId` and tagged in `meta.drawThis`. Each batch is one undo step.
 

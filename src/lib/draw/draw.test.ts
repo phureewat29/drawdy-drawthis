@@ -518,6 +518,14 @@ describe("sketcher", () => {
         expect(second.fontSize).toBe(first.fontSize);
     });
 
+    it("leaves out words written again smaller over the same words, but keeps a small mark", () => {
+        const texts = (svg: string) => createSketcher({ frame: FRAME, theme: "light" }).feed(`<svg viewBox="0 0 600 600">${svg}</svg>`).labels.map((l) => l.text);
+        // The same heading read twice, at 17 and at 13.
+        expect(texts(`<text x="100" y="300" font-size="17">Step 2</text><text x="102" y="300" font-size="13">Step-2</text>`)).toEqual(["Step 2"]);
+        // A degree sign in the corner of a big number is not the number again.
+        expect(texts(`<text x="100" y="300" font-size="40">19</text><text x="136" y="282" font-size="16">°C</text>`)).toEqual(["19", "°C"]);
+    });
+
     it("still leaves out a paragraph's line written again", () => {
         const sketcher = createSketcher({ frame: FRAME, theme: "light" });
         const { labels } = sketcher.feed(
@@ -555,6 +563,20 @@ describe("sketcher", () => {
         expect(first.fontSize).toBeLessThan(16);
         expect(second.fontSize).toBe(first.fontSize);
         expect(second.x).toBeCloseTo(first.x, 9);
+    });
+
+    it("writes a list's line that runs into a word smaller toward its left edge", () => {
+        const draw = (before: string) =>
+            createSketcher({ frame: FRAME, theme: "light" }).feed(
+                `<svg viewBox="0 0 600 600">${before}<text x="100" y="300" font-size="16">Eyeglasses and Designer Glasses</text></svg>`
+            ).labels;
+        const [alone] = draw("");
+        // A word written before it covers the last tenth of the line, more than a move clears.
+        const [word, line] = draw(`<text x="${alone.x + 0.9 * alone.width}" y="300" font-size="10">Visit</text>`);
+        expect(Math.abs(line.x - alone.x)).toBeLessThan(0.1 * alone.fontSize);
+        expect(line.x + line.width).toBeLessThan(word.x);
+        expect(line.fontSize).toBeLessThan(alone.fontSize);
+        expect(line.fontSize).toBeGreaterThanOrEqual(0.9 * alone.fontSize);
     });
 
     it("parts a note from the one beside it that it was written into", () => {

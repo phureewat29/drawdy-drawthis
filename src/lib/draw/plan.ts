@@ -650,10 +650,17 @@ export const clearOf = (lines: readonly Label[], placed: readonly Label[], ink: 
             .concat(nudges)
             .filter((m) => Math.abs(m.dx) <= CLEAR.across * em + 1e-9 && Math.abs(m.dy) <= CLEAR.down * em + 1e-9)
             .sort((m, n) => Math.hypot(m.dx, m.dy) - Math.hypot(n.dx, n.dy));
-    // Shrunk about the middle of all their letters, which keeps the lines' shared edge and spacing in proportion.
+    // Shrunk toward the edge the lines are anchored by, which keeps a list's edge in line, then about the
+    // middle of all their letters, for words that fit only short of both sides; both keep the spacing in proportion.
     const middle = LETTERS.top + LETTERS.height / 2;
-    const [cx, cy] = [(box.left + box.right) / 2, (Math.min(...letters.map((b) => b.top)) + Math.max(...letters.map((b) => b.bottom))) / 2];
-    const shrunk = (scale: number) =>
+    const cy = (Math.min(...letters.map((b) => b.top)) + Math.max(...letters.map((b) => b.bottom))) / 2;
+    const edge = lines.every((l) => l.align === "left")
+        ? Math.min(...lines.map(anchorOf))
+        : lines.every((l) => l.align === "right")
+          ? Math.max(...lines.map(anchorOf))
+          : null;
+    const centres = [...(edge === null ? [] : [edge]), (box.left + box.right) / 2];
+    const shrunk = (scale: number, cx: number) =>
         lines.map((l) => {
             const fontSize = l.fontSize * scale;
             const y = cy + (l.y + l.fontSize * middle - cy) * scale - fontSize * middle;
@@ -665,18 +672,15 @@ export const clearOf = (lines: readonly Label[], placed: readonly Label[], ink: 
     const moved = (block: readonly Label[], { dx, dy }: { dx: number; dy: number }) => block.map((l) => ({ ...l, x: l.x + dx, y: l.y + dy }));
     // A small mark beside a big word only (an exponent, a degree sign) sits in that word's box by right (see RESTATED).
     const marks = !crossed && near.every(([line, p]) => p.fontSize > RESTATED.size * line.fontSize);
-    // Each stage is tried only if the ones before clear nothing: moves, then shrinking, then, last, both at
-    // once, for words that barely fit the bubble they sit in, or the gap beside a neighbouring note.
+    // Each stage is tried only if the ones before clear nothing: moves, then each size from the largest,
+    // shrunk where it is and then moved too, for words that barely fit the bubble they sit in, or the gap
+    // beside a neighbouring note.
     const stages = [
         () => movesFor(lines).map((m) => moved(lines, m)),
-        () => scales.map(shrunk),
-        () =>
-            marks
-                ? []
-                : scales.flatMap((scale) => {
-                      const block = shrunk(scale);
-                      return movesFor(block).map((m) => moved(block, m));
-                  }),
+        ...scales.map((scale) => () => {
+            const blocks = centres.map((cx) => shrunk(scale, cx));
+            return marks ? blocks : [...blocks, ...blocks.flatMap((block) => movesFor(block).map((m) => moved(block, m)))];
+        }),
     ];
     const tries: Label[][] = [];
     for (const stage of stages) {
@@ -784,12 +788,23 @@ export const followParagraph = (
  * earlier ones', or it covers that much of one of them. Measured where the
  * picture puts them, not where `clearOf` moved them, so a list's lines
  * (0.65 em apart overlap about 0.4) stay however clearing shifts them. Only
- * labels within `size` times each other's size count: a second reading of
- * the same writing comes out about the same size, while a small mark beside
- * a big one (the degree sign of a large 19°, a superscript) sits in the big
- * one's box by right.
+ * labels within `size` times each other's size count, unless `alike` or
+ * more of the shorter one's words are the other's too: a second reading of
+ * the same writing comes out about the same size or says the same words,
+ * while a small mark beside a big one (the degree sign of a large 19°, a
+ * superscript) sits in the big one's box by right.
  */
-const RESTATED = { share: 0.5, size: 1.3 } as const;
+const RESTATED = { share: 0.5, size: 1.3, alike: 0.6 } as const;
+
+const wordsOf = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/** Whether two labels say mostly the same words (see RESTATED). */
+const sayAlike = (a: string, b: string): boolean => {
+    const [short, long] = [wordsOf(a), wordsOf(b)].sort((x, y) => x.length - y.length);
+    if (short.length === 0) return false;
+    const others = new Set(long);
+    return short.filter((w) => others.has(w)).length >= RESTATED.alike * short.length;
+};
 
 const areaOf = (b: ReturnType<typeof lettersOf>) => Math.max(0, b.right - b.left) * Math.max(0, b.bottom - b.top);
 
@@ -801,7 +816,7 @@ const overlapShare = (label: Label, before: readonly Label[]): number => {
     let under = 0;
     let most = 0;
     for (const b of before) {
-        if (Math.max(label.fontSize, b.fontSize) > RESTATED.size * Math.min(label.fontSize, b.fontSize)) continue;
+        if (Math.max(label.fontSize, b.fontSize) > RESTATED.size * Math.min(label.fontSize, b.fontSize) && !sayAlike(label.text, b.text)) continue;
         const theirs = lettersOf(b);
         const shared = areaOf({
             left: Math.max(own.left, theirs.left),
