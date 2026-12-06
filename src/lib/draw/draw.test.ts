@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@jest/globals";
-import { clipPolygon, clipPolyline, forSpline, simplify, type Point } from "./geometry.ts";
+import { clipPolygon, clipPolyline, forSpline, indexRings, insidePolygon, segmentDistance, simplify, type Point } from "./geometry.ts";
 import { hatch } from "./hatch.ts";
 import { ADAPTIVE_INK, legible, penFor } from "./color.ts";
 import { followParagraph, inkOf, penUnit, planPrimitive, surfaceOf, type Label, type PlanOptions } from "./plan.ts";
@@ -59,6 +59,32 @@ describe("geometry", () => {
             [2, 0],
             [2, 5],
         ]);
+    });
+
+    it("tells inside and near from a ring index as from every edge", () => {
+        // A wobbly ring with a square hole, a bow tie that crosses itself, and a ring of one point.
+        const wobbly = Array.from({ length: 200 }, (_, k): Point => {
+            const t = (2 * Math.PI * k) / 200;
+            const r = 40 * (1 + 0.2 * Math.sin(7 * t));
+            return [50 + r * Math.cos(t), 50 + r * Math.sin(t)];
+        });
+        const rings: Point[][] = [wobbly, square(40, 40, 20).reverse(), [[100, 0], [140, 40], [140, 0], [100, 40]], [[20, 120]]];
+        const reach = 2.5;
+        const index = indexRings(rings, reach);
+        const [wrong, counts] = [[] as Point[], { inside: 0, near: 0 }];
+        for (let y = -10.3; y <= 130; y += 1.1) {
+            for (let x = -10.3; x <= 150; x += 1.1) {
+                const p: Point = [x, y];
+                const inside = rings.filter((ring) => insidePolygon(p, ring)).length % 2 === 1;
+                const near = rings.some((ring) => ring.some((b, i) => segmentDistance(p, ring[(i + ring.length - 1) % ring.length], b) <= reach));
+                if (index.inside(p) !== inside || index.near(p) !== near) wrong.push(p);
+                counts.inside += inside ? 1 : 0;
+                counts.near += near ? 1 : 0;
+            }
+        }
+        expect(wrong).toEqual([]);
+        // The grid finds plenty of both.
+        expect(Math.min(counts.inside, counts.near)).toBeGreaterThan(500);
     });
 });
 
@@ -543,7 +569,7 @@ describe("sketcher", () => {
     });
 
     it("takes a paragraph's move and scale only from a line not parted from it", () => {
-        const label = (text: string, x: number, y: number): Label => ({ x, y, width: 6 * text.length, text, fontSize: 10, color: "#222222", opacity: 1, align: "left" });
+        const label = (text: string, x: number, y: number): Label => ({ x, y, width: 6 * text.length, text, fontSize: 10, color: "#222222", modelColor: "#222222", opacity: 1, align: "left" });
         const above = label("temp outside", 100, 100);
         const line = label("hallway", 100, 114);
         // Clearing moved the line above and wrote it smaller.

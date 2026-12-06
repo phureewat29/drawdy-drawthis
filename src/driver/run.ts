@@ -102,9 +102,6 @@ export const createRunner = (deps: RunnerDeps): Runner => {
             notify("Select a picture on the board first.", "info");
             return;
         }
-        // The photo decodes while the board is searched for room.
-        const [nearby, photo] = await Promise.all([obstacles(ddp, source).catch(() => []), readPhoto(source)]);
-        const frame = placeBeside(source.rect, nearby);
         const runId = generateId();
         const tag: Tag = { groupId: generateId(), meta: { drawThis: { run: runId } } };
         let settle = () => {};
@@ -125,8 +122,13 @@ export const createRunner = (deps: RunnerDeps): Runner => {
                 settle = resolve;
             }),
         };
+        // The run starts before the photo decodes, which can take a while for a big one: the panel shows it
+        // with its Stop button, and another start is turned away.
         active = run;
         tell(true);
+        // The photo decodes while the board is searched for room.
+        const [nearby, photo] = await Promise.all([obstacles(ddp, source).catch(() => []), readPhoto(source)]);
+        const frame = placeBeside(source.rect, nearby);
         void focus(ddp, union([source.rect, frame]), { durationMs: 600 });
 
         // Strokes wait here until the next flush; flushes run one at a time.
@@ -230,6 +232,8 @@ export const createRunner = (deps: RunnerDeps): Runner => {
                 },
                 onFailed: (message) => void end("failed", message),
             });
+        // Stopped while the photo decoded: the model was never asked.
+        if (run.stopRequested) return end("stopped");
         await generate("");
     };
 

@@ -11,7 +11,8 @@
 import type { Paint, Primitive, ShapePrimitive, TextPrimitive } from "../svg/scene.ts";
 import type { Polyline } from "../svg/path.ts";
 import { ADAPTIVE_INK, difference, hexOfLab, isGrey, labOf, legible, linearRgb, oklabLinear, over, toLinear, WHITE_PAPER, type BoardTheme, type Lab, type Pen } from "./color.ts";
-import { insidePolygon, segmentDistance, signedArea, type Point, type Rect } from "./geometry.ts";
+import { boundsOf, indexRings, liesAlong, signedArea, type Point, type Rect, type RingIndex } from "./geometry.ts";
+import { CONTRAST, isSolid, MIN_ALPHA, pictureUnit, pictureWidth, SURFACE } from "./plan.ts";
 
 /**
  * The long side, in pixels, photos are read at: enough to tell a marker's
@@ -110,17 +111,6 @@ const FILL_GAP = 3;
 const BUDGET = { footprint: 600, background: 150 } as const;
 
 /**
- * Fills read from the photo: only marks plan.ts draws solid (writing, an
- * arrowhead, a dot), thinner than `thickness` or smaller than `area`
- * reference pixels and no pale wash (contrast under `tint`). Big fills and
- * surfaces keep the model's colour: the photo under them is too mixed.
- */
-const MARK = { thickness: 20, area: 500, tint: 0.2, reference: 600 } as const;
-
-/** Paint fainter than this isn't drawn (as in plan.ts). */
-const MIN_ALPHA = 0.06;
-
-/**
  * Checking that a line has ink under it in the photo. The model's lines
  * sit a little off the photo's, so ink counts within `reach` of the line
  * (a share of the photo's long side, and `min` pixels at least) past its
@@ -146,14 +136,14 @@ const SUPPORT = { reach: 0.006, min: 3, across: 2, gap: 2, samples: 160, keep: 0
 /**
  * Fills the photo shows as outlines. A fill with under `empty` of its inside
  * inked (away from its edge) is only an outline in the photo; so is a solid
- * mark (see MARK) with under `solid` of its inside inked, if its edge holds
- * a line the photo draws: `edge` of its length inked, with ink no wider
- * across than `across` of the mark's thickness. Its outline is then judged
- * like any line. A fill must cover `inside` photo pixels away from its edge
- * to tell, and under `share` of the drawing, as a bigger one may be the
- * surface (as in plan.ts).
+ * mark (see `isMark`) with under `solid` of its inside inked, if its edge
+ * holds a line the photo draws: `edge` of its length inked, with ink no
+ * wider across than `across` of the mark's thickness. Its outline is then
+ * judged like any line. A fill must cover `inside` photo pixels away from
+ * its edge to tell, and less of the drawing than a light fill that may be
+ * the surface (SURFACE.paper in plan.ts).
  */
-const OUTLINE = { empty: 0.25, solid: 0.7, edge: 0.5, across: 0.5, inside: 12, share: 0.12 } as const;
+const OUTLINE = { empty: 0.25, solid: 0.7, edge: 0.5, across: 0.5, inside: 12 } as const;
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
@@ -375,18 +365,8 @@ const walk = (path: readonly Point[], step: number, visit: (x: number, y: number
 
 const pathLength = (path: readonly Point[]) => path.slice(1).reduce((s, p, i) => s + Math.hypot(p[0] - path[i][0], p[1] - path[i][1]), 0);
 
-const boxOf = (rings: readonly (readonly Point[])[]) => {
-    const pts = rings.flat();
-    const xs = pts.map((p) => p[0]);
-    const ys = pts.map((p) => p[1]);
-    return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
-};
-
-/** Whether `p` lies within `d` of a path. */
-const nearPath = (p: Point, path: readonly Point[], d: number) => path.some((q, i) => i > 0 && segmentDistance(p, path[i - 1], q) <= d);
-
-/** Whether `p` is inside an odd number of `rings`: inside the shape, holes left out. */
-const within = (p: Point, rings: readonly (readonly Point[])[]) => rings.reduce((n, ring) => n + (insidePolygon(p, ring) ? 1 : 0), 0) % 2 === 1;
+/** A closed ring as a path that ends where it starts. */
+const closedPath = (ring: readonly Point[]) => [...ring, ring[0]];
 
 /**
  * A reader for `photo`, which fills the drawing's area (`drawing`, on the
@@ -397,7 +377,7 @@ export const createPhotoInk = (photo: Photo, drawing: Rect): PhotoInk => {
     const linear = Float32Array.from({ length: 256 }, (_, i) => toLinear(i));
     const [sx, sy] = [width / drawing.width, height / drawing.height];
     const scale = Math.sqrt(sx * sy);
-    const unit = Math.max(drawing.width, drawing.height) / MARK.reference;
+    const unit = pictureUnit(drawing);
     const toPixel = (p: Point): Point => [(p[0] - drawing.x) * sx, (p[1] - drawing.y) * sy];
 
     // Which reading last took each pixel, so a pixel counts once, and never
@@ -431,13 +411,14 @@ export const createPhotoInk = (photo: Photo, drawing: Rect): PhotoInk => {
         into.values[into.length++] = linear[data[4 * i + 2]];
     };
     const read = (expected: string) => readInk(foot.values.subarray(0, foot.length), back.values.subarray(0, back.length), expected);
-    /** Every `stride`th pixel inside `rings`, as footprint or background. */
-    const area = (rings: readonly (readonly Point[])[], budget: number, background: boolean) => {
-        const box = boxOf(rings);
-        const stride = Math.max(1, Math.ceil(Math.sqrt(((box.x1 - box.x0) * (box.y1 - box.y0)) / budget)));
-        for (let y = Math.floor(box.y0) + 0.5; y <= box.y1; y += stride) {
-            for (let x = Math.floor(box.x0) + 0.5; x <= box.x1; x += stride) {
-                if (within([x, y], rings)) take(x, y, background);
+    /** Every `stride`th pixel inside `rings` (`index` is theirs, if made already), as footprint or background. */
+    const area = (rings: readonly (readonly Point[])[], budget: number, background: boolean, index = indexRings(rings)) => {
+        const box = boundsOf(rings.flat());
+        if (!box) return;
+        const stride = Math.max(1, Math.ceil(Math.sqrt((box.width * box.height) / budget)));
+        for (let y = Math.floor(box.y) + 0.5; y <= box.y + box.height; y += stride) {
+            for (let x = Math.floor(box.x) + 0.5; x <= box.x + box.width; x += stride) {
+                if (index.inside([x, y])) take(x, y, background);
             }
         }
     };
@@ -468,7 +449,7 @@ export const createPhotoInk = (photo: Photo, drawing: Rect): PhotoInk => {
     /** A label's ink: inside its box, as tall as its letters and as long as its words; its background: the ring around that. */
     const readText = (p: TextPrimitive, expected: string): InkReading | null => {
         const em = p.fontSize;
-        const run = p.textLength ?? [...p.text].reduce((s, ch) => s + (ch.codePointAt(0)! >= 0x2e80 ? 1 : 0.55) * em + p.letterSpacing, 0);
+        const run = pictureWidth(p);
         const start = p.anchor === "middle" ? -run / 2 : p.anchor === "end" ? -run : 0;
         const [dx, dy] = [Math.cos(p.angle), Math.sin(p.angle)];
         // Along the baseline by `u`, and down from it by `v`.
@@ -490,30 +471,36 @@ export const createPhotoInk = (photo: Photo, drawing: Rect): PhotoInk => {
     const readFill = (shape: ShapePrimitive, expected: string): InkReading | null => {
         const rings = shape.outline.filter((l) => l.points.length >= 3).map((l) => l.points.map(toPixel));
         if (rings.length === 0) return null;
+        const index = indexRings(rings);
         begin();
-        area(rings, BUDGET.footprint, false);
+        area(rings, BUDGET.footprint, false, index);
         // A mark thinner than a pixel or two has no pixel centres inside: its edge is its ink.
-        const length = rings.reduce((s, r) => s + pathLength([...r, r[0]]), 0);
-        if (foot.length < 3 * INK.pixels) for (const ring of rings) walk([...ring, ring[0]], 1, (x, y) => take(x, y, false));
+        const length = rings.reduce((s, r) => s + pathLength(closedPath(r)), 0);
+        if (foot.length < 3 * INK.pixels) for (const ring of rings) walk(closedPath(ring), 1, (x, y) => take(x, y, false));
         const step = Math.max(1, (length * 2) / BUDGET.background);
         for (const ring of rings) {
-            walk([...ring, ring[0]], step, (x, y, nx, ny) => {
+            walk(closedPath(ring), step, (x, y, nx, ny) => {
                 for (const d of [FILL_GAP, -FILL_GAP]) {
                     const q: Point = [x + nx * d, y + ny * d];
-                    if (!within(q, rings)) take(q[0], q[1], true);
+                    if (!index.inside(q)) take(q[0], q[1], true);
                 }
             });
         }
         return read(expected);
     };
 
-    /** Whether plan.ts draws this fill as a solid mark (see MARK). */
+    /**
+     * Whether plan.ts draws this fill as a solid mark (writing, an arrowhead,
+     * a dot; see `isSolid`), and no pale wash: the only fills the photo is
+     * read under. Big fills and surfaces keep the model's colour, as the
+     * photo under them is too mixed.
+     */
     const isMark = (shape: ShapePrimitive, fill: Paint, surface: string) => {
-        if (fill.shaded || difference(over(fill.color, fill.alpha, surface), surface) < MARK.tint) return false;
+        if (fill.shaded || difference(over(fill.color, fill.alpha, surface), surface) < CONTRAST.tint) return false;
         const rings = shape.outline.filter((l) => l.points.length >= 3).map((l) => l.points);
         const size = Math.abs(rings.reduce((s, r) => s + signedArea(r), 0));
-        const edge = rings.reduce((s, r) => s + pathLength([...r, r[0]]), 0);
-        return size > 0 && ((2 * size) / edge / unit <= MARK.thickness || size / (unit * unit) <= MARK.area);
+        const edge = rings.reduce((s, r) => s + pathLength(closedPath(r)), 0);
+        return size > 0 && isSolid(size, (2 * size) / edge, drawing);
     };
 
     const pensFor = (primitive: Primitive, theme: BoardTheme, surface: string) => {
@@ -543,7 +530,7 @@ export const createPhotoInk = (photo: Photo, drawing: Rect): PhotoInk => {
         return Math.sqrt((lab.L - base.L) ** 2 + (lab.a - base.a) ** 2 + (lab.b - base.b) ** 2);
     };
     /** The ground `off` pixels to either side of `paths`, and not inside `rings`; null unless plain paper or a whiteboard. */
-    const plainGround = (paths: readonly (readonly Point[])[], off: number, rings?: readonly (readonly Point[])[]) => {
+    const plainGround = (paths: readonly (readonly Point[])[], off: number, rings?: RingIndex) => {
         const length = paths.reduce((s, p) => s + pathLength(p), 0);
         begin();
         const step = Math.max(2, (length * 4) / BUDGET.background);
@@ -551,7 +538,7 @@ export const createPhotoInk = (photo: Photo, drawing: Rect): PhotoInk => {
             walk(path, step, (x, y, nx, ny) => {
                 for (const d of [off, -off, off + 2, -off - 2]) {
                     const q: Point = [x + nx * d, y + ny * d];
-                    if (!rings || !within(q, rings)) take(q[0], q[1], true);
+                    if (!rings?.inside(q)) take(q[0], q[1], true);
                 }
             });
         }
@@ -583,11 +570,12 @@ export const createPhotoInk = (photo: Photo, drawing: Rect): PhotoInk => {
         };
         /** Whether any ink lies within `band` of the path. */
         const touched = (path: readonly Point[]) => {
-            const box = boxOf([path]);
-            for (let y = Math.floor(box.y0 - band); y <= box.y1 + band; y++) {
-                for (let x = Math.floor(box.x0 - band); x <= box.x1 + band; x++) {
+            const box = boundsOf(path);
+            if (!box) return false;
+            for (let y = Math.floor(box.y - band); y <= box.y + box.height + band; y++) {
+                for (let x = Math.floor(box.x - band); x <= box.x + box.width + band; x++) {
                     const q: Point = [x + 0.5, y + 0.5];
-                    if ((path.length === 1 || pathLength(path) === 0 ? Math.hypot(q[0] - path[0][0], q[1] - path[0][1]) <= band : nearPath(q, path, band)) && inkAt(q[0], q[1])) return true;
+                    if (liesAlong([q], path, band) && inkAt(q[0], q[1])) return true;
                 }
             }
             return false;
@@ -632,18 +620,19 @@ export const createPhotoInk = (photo: Photo, drawing: Rect): PhotoInk => {
 
     /** The share of a shape's inside (`rings`, photo pixels), away from its edge, that is ink in the photo; null where the photo can't tell. */
     const inkInside = (rings: readonly (readonly Point[])[]): number | null => {
-        const edges = rings.map((ring) => [...ring, ring[0]]);
-        const ground = plainGround(edges, FILL_GAP + reach, rings);
-        if (!ground) return null;
-        const distanceAt = distanceOn(ground);
+        const box = boundsOf(rings.flat());
+        if (!box) return null;
         // Away from the edge, where the photo's own outline would be.
         const inset = LINE.slack + reach / 2;
-        const box = boxOf(rings);
-        const stride = Math.max(1, Math.sqrt(((box.x1 - box.x0) * (box.y1 - box.y0)) / BUDGET.footprint));
+        const index = indexRings(rings, inset);
+        const ground = plainGround(rings.map(closedPath), FILL_GAP + reach, index);
+        if (!ground) return null;
+        const distanceAt = distanceOn(ground);
+        const stride = Math.max(1, Math.sqrt((box.width * box.height) / BUDGET.footprint));
         let [looked, inked] = [0, 0];
-        for (let y = box.y0 + stride / 2; y <= box.y1; y += stride) {
-            for (let x = box.x0 + stride / 2; x <= box.x1; x += stride) {
-                if (!within([x, y], rings) || edges.some((edge) => nearPath([x, y], edge, inset))) continue;
+        for (let y = box.y + stride / 2; y <= box.y + box.height; y += stride) {
+            for (let x = box.x + stride / 2; x <= box.x + box.width; x += stride) {
+                if (!index.inside([x, y]) || index.near([x, y])) continue;
                 looked++;
                 if (distanceAt(x, y) > ground.threshold) inked++;
             }
@@ -661,15 +650,19 @@ export const createPhotoInk = (photo: Photo, drawing: Rect): PhotoInk => {
     /** The fill's outline, where the photo shows only that (see OUTLINE); null to keep the fill. */
     const outlineOf = (shape: ShapePrimitive, fill: Paint, surface: string): ShapePrimitive | null => {
         const { lines, rings, size } = ringsOf(shape);
-        if (size === 0 || size >= OUTLINE.share * width * height) return null;
+        if (size === 0 || size >= SURFACE.paper * width * height) return null;
         const inside = inkInside(rings);
         if (inside === null) return null;
         const line = shape.stroke ?? { paint: fill, width: unit, dash: "solid" as const };
         if (inside >= OUTLINE.empty) {
             if (inside >= OUTLINE.solid || !isMark(shape, fill, surface)) return null;
-            const thickness = (2 * size) / rings.reduce((s, r) => s + pathLength([...r, r[0]]), 0);
-            const edge = inkAlong([rings.flatMap((r) => [...r, r[0]])], line.width, OUTLINE.across * thickness);
-            if (!edge || edge[0] < OUTLINE.edge) return null;
+            // Each ring is a line of its own, so none runs on into a hole or the shape's next part.
+            const edges = rings.map(closedPath);
+            const lengths = edges.map(pathLength);
+            const perimeter = lengths.reduce((s, l) => s + l, 0);
+            const shares = inkAlong(edges, line.width, OUTLINE.across * ((2 * size) / perimeter));
+            const inked = shares?.reduce((s, share, i) => s + share * lengths[i], 0) ?? 0;
+            if (inked < OUTLINE.edge * perimeter) return null;
         }
         return { ...shape, fill: null, stroke: line, outline: lines.map((l) => ({ ...l, closed: true })) };
     };
@@ -707,7 +700,7 @@ export const createPhotoInk = (photo: Photo, drawing: Rect): PhotoInk => {
         // A fill that encloses nothing (an open line SVG fills black by default) draws nothing either.
         if (!fill || fill.alpha < MIN_ALPHA || ringsOf(primitive).size === 0) return supported(primitive);
         // Only a fill drawn solid or hatched (see plan.ts) can be the wrong one; a kept fill keeps its edge too.
-        if (fill.shaded || difference(over(fill.color, fill.alpha, surface), surface) < MARK.tint) return primitive;
+        if (fill.shaded || difference(over(fill.color, fill.alpha, surface), surface) < CONTRAST.tint) return primitive;
         const outline = outlineOf(primitive, fill, surface);
         return outline ? supported(outline) : primitive;
     };

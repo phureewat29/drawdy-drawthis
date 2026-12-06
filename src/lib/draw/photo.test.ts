@@ -145,6 +145,18 @@ describe("drawing with the photo's colours", () => {
         expect(labels[0].color).not.toBe(ADAPTIVE_INK);
     });
 
+    it("keeps a paragraph's lines together where the photo finds ink under one line but not the next", () => {
+        // Dark writing under the first line only, which takes adaptive ink; the next keeps the model's blue.
+        const page = photoOf(200, 100, BLUISH, (x, y) => (y >= 32 && y <= 37 && x >= 22 && x <= 96 && x % 4 < 2 ? "#26272b" : null));
+        // Lines 0.92 em apart, closer than the board's letters need, each its own text.
+        const svg = `<svg viewBox="0 0 200 100"><g font-size="10" fill="#2054b4"><text x="20" y="40">first line of it</text><text x="20" y="49.2">and the next</text></g></svg>`;
+        const [first, second] = createSketcher({ frame: FRAME, theme: "dark", photo: page }).feed(svg).labels;
+        expect(first.color).toBe(ADAPTIVE_INK);
+        expect(second.color).not.toBe(ADAPTIVE_INK);
+        expect(second.y - first.y).toBeCloseTo(3 * 9.2, 5);
+        expect(second.fontSize).toBe(first.fontSize);
+    });
+
     it("leaves out a line the photo has no ink along, and draws it without a photo", () => {
         const made = SVG.replace("</svg>", `<path d="M20 50H180" fill="none" stroke="#777" stroke-width="2"/></svg>`);
         expect(along(createSketcher({ frame: FRAME, theme: "dark", photo }).feed(made).strokes, 50)).toHaveLength(0);
@@ -205,6 +217,23 @@ describe("checking the drawing against the photo", () => {
         expect(outlined.fill).toBeNull();
         expect(outlined.stroke?.paint.color).toBe("#d03030");
         expect(outlined.outline[0].closed).toBe(true);
+    });
+
+    it("judges the edge of a mark in two parts ring by ring", () => {
+        // Two squares, each drawn in the photo as a band 5 pixels wide inside its edge, with plain paper between.
+        const band = (x: number, y: number, x0: number) => x >= x0 && x < x0 + 20 && y >= 40 && y < 60 && Math.min(x - x0, x0 + 19 - x, y - 40, 59 - y) < 5;
+        const outlined = createPhotoInk(photoOf(400, 300, PAPER, (x, y) => (band(x, y, 40) || band(x, y, 340) ? "#2b2d33" : null)), DRAWING);
+        const pair: ShapePrimitive = {
+            kind: "shape",
+            outline: [{ points: box(40, 40, 60, 60), closed: true }, { points: box(340, 40, 360, 60), closed: true }],
+            fill: paint("#333333"),
+            fillRule: "nonzero",
+            stroke: null,
+        };
+        // No made-up line runs from one square to the other, so both edges hold the photo's lines.
+        const checked = outlined.check(pair, "#ffffff") as ShapePrimitive;
+        expect(checked.fill).toBeNull();
+        expect(checked.outline).toHaveLength(2);
     });
 
     it("changes nothing where the photo is busy", () => {

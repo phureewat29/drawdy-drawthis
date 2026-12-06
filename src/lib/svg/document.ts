@@ -129,11 +129,13 @@ export type TextLine = { text: string; x: number; y: number; fontSize: number; t
 const BASELINE = { line: 0.7, script: 0.1 } as const;
 
 /**
- * About how far a picture's font advances per character, in ems. Used only
- * to place a line that sets its own baseline but not its `x`, which SVG
- * starts where the text before it ended.
+ * About how far a picture's own font advances per narrow character, in
+ * ems: a little above most fonts (Arial, Georgia, Comic Sans: 0.5 to
+ * 0.53). It places a line that sets its own baseline but not its `x`,
+ * which SVG starts where the text before it ended, and it is the room the
+ * planner fits a label to when the picture doesn't say (see `plan.ts`).
  */
-const ADVANCE = 0.55;
+export const PICTURE_EM = 0.55;
 
 /** The first value of a position attribute (`x`, `dy`...), with `em` taken as `fontSize`; null if unset. */
 const coordinate = (value: string | undefined, fontSize: number): number | null => {
@@ -226,7 +228,7 @@ export const textLines = (node: SvgNode, sizeOf: (n: SvgNode) => number): TextLi
                 const drift = pen.y - base;
                 const shift = baselineShift(el) || (small && Math.abs(drift) > BASELINE.script * line.fontSize ? Math.sign(drift) : 0);
                 line.parts.push(el !== node && shift !== 0 ? script(c.text, shift < 0) : c.text);
-                pen.x += c.text.replace(/\s+/g, " ").length * ADVANCE * size;
+                pen.x += c.text.replace(/\s+/g, " ").length * PICTURE_EM * size;
             } else if (TEXTUAL.has(c.name)) {
                 visit(c, small || setsFontSize(c));
             }

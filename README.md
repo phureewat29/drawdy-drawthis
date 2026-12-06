@@ -40,9 +40,10 @@ far. **Remove** takes the drawing off the board.
 ### Strokes you can move, words you can edit
 
 Every line is an ordinary Drawdy pen stroke: move it, recolour it or erase
-it. Every word is text, so double-click one to fix it. Raised and lowered
-numbers stay that way, as in x² or H₂O, and CAD symbols such as ⌀ come
-through.
+it. Every word is text, so double-click one to fix it. A note written over
+several lines keeps its lines and the space between them. Raised and
+lowered numbers stay that way, as in x² or H₂O, and CAD symbols such as ⌀
+come through.
 
 Lines keep their weight, so a plan's walls stay bold and its dimension
 lines fine. Areas in a strong colour are hatched. Pale ones, such as a
@@ -54,12 +55,19 @@ Draw This! skips the paper or whiteboard itself, its frame, the marker
 tray, the desk and a notebook's ruled lines. It skips marks too faint to
 see, such as wood grain, too.
 
+On plain paper or a whiteboard, it checks each line against the photo and
+leaves out any line the photo doesn't show. A line the picture model draws
+twice goes onto the board once.
+
 ### Picks pens that show
 
 Black and grey become Drawdy's own ink: dark on a light board and light on
 a dark one, and it follows if you switch themes. White chalk becomes the
 same ink. Other colours keep their hue, made lighter or darker just enough
 to show.
+
+Where the photo shows a pen's colour clearly, the drawing takes that
+colour, so red marker comes out red.
 
 ### Try again if it slips
 

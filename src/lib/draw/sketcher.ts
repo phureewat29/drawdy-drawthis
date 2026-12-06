@@ -119,15 +119,16 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
             /** This element's labels: the lines of one text, cleared together. */
             const lines: Label[] = [];
             for (const found of reader.primitivesOf(node)) {
-                // The photo may show a fill to be only an outline, and lines the model made up (see `photo.ts`).
-                const primitive = photoInk && !surfaceOf(found, area, surface) && !sheetOf(found, area, surface) ? photoInk.check(found, surface) : found;
-                if (!primitive) continue;
                 // A surface is drawn against the one beneath it; what follows sits on it.
+                const [laid, sheet] = [surfaceOf(found, area, surface), sheetOf(found, area, surface)];
+                // The photo may show a fill to be only an outline, and lines the model made up (see `photo.ts`).
+                // That only takes a fill or lines away, so what is left lays down no surface or sheet either.
+                const primitive = photoInk && !laid && !sheet ? photoInk.check(found, surface) : found;
+                if (!primitive) continue;
                 const pens = photoInk?.pensFor(primitive, options.theme, surface);
                 const plan = planPrimitive(primitive, count, { theme: options.theme, frame: area, surface, sheets, textScale, pens });
-                const sheet = sheetOf(primitive, area, surface);
                 if (sheet) sheets.push(sheet);
-                surface = surfaceOf(primitive, area, surface) ?? surface;
+                surface = laid ?? surface;
                 const fresh = repeats.fresh(plan.strokes);
                 strokes.push(...fresh);
                 ink.push(...fresh.map(inkOf));

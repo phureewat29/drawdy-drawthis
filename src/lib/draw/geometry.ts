@@ -128,6 +128,59 @@ export const insidePolygon = (p: Point, ring: readonly Point[]): boolean => {
     return inside;
 };
 
+/** Whether every point of `points` lies within `d` of the polyline `path`. */
+export const liesAlong = (points: readonly Point[], path: readonly Point[], d: number): boolean =>
+    points.every((p) => path.some((q, i) => (i === 0 ? path.length === 1 && Math.hypot(p[0] - q[0], p[1] - q[1]) <= d : segmentDistance(p, path[i - 1], q) <= d)));
+
+/** Edges per row of a `RingIndex`: few enough that a point meets only a handful. */
+const EDGES_PER_ROW = 4;
+/** How much further than its reach an edge is filed, so rounding never leaves out one that `segmentDistance` finds within it. */
+const ROW_SLACK = 1e-6;
+
+/** Closed rings, with their edges filed by the rows they span (see `indexRings`). */
+export type RingIndex = {
+    /** Whether `p` is inside an odd number of the rings, as `insidePolygon` tells ring by ring: inside the shape, holes left out. */
+    inside: (p: Point) => boolean;
+    /** Whether `p` lies within the index's reach of an edge of the rings, each ring's closing edge included. */
+    near: (p: Point) => boolean;
+};
+
+/**
+ * Closed rings with each edge filed by the rows of the plane it spans, give
+ * or take `reach`, so a point is tested only against the edges in its row:
+ * the answers testing every edge would give, in a few steps rather than one
+ * an edge.
+ */
+export const indexRings = (rings: readonly (readonly Point[])[], reach = 0): RingIndex => {
+    // Each edge runs from the point before to its point, the closing edge first.
+    const edges = rings.flatMap((ring) => ring.map((b, i) => [ring[(i + ring.length - 1) % ring.length], b] as const));
+    const bounds = boundsOf(rings.flat());
+    if (!bounds) return { inside: () => false, near: () => false };
+    const pad = reach + ROW_SLACK;
+    const top = bounds.y - pad;
+    const count = Math.max(1, Math.ceil(edges.length / EDGES_PER_ROW));
+    const height = (bounds.height + 2 * pad) / count;
+    const rowOf = (y: number) => Math.min(count - 1, Math.max(0, Math.floor((y - top) / height)));
+    const rows: (readonly [Point, Point])[][] = Array.from({ length: count }, () => []);
+    for (const edge of edges) {
+        const [a, b] = edge;
+        for (let r = rowOf(Math.min(a[1], b[1]) - pad); r <= rowOf(Math.max(a[1], b[1]) + pad); r++) rows[r].push(edge);
+    }
+    // A point that isn't a number has no row, and is in and near nothing.
+    const at = (p: Point) => rows[rowOf(p[1])] ?? [];
+    return {
+        inside: (p) => {
+            // As `insidePolygon`, the same sums in the same order: only edges across the point's row can count.
+            let inside = false;
+            for (const [b, a] of at(p)) {
+                if (a[1] > p[1] !== b[1] > p[1] && p[0] < ((b[0] - a[0]) * (p[1] - a[1])) / (b[1] - a[1]) + a[0]) inside = !inside;
+            }
+            return inside;
+        },
+        near: (p) => at(p).some(([a, b]) => segmentDistance(p, a, b) <= reach),
+    };
+};
+
 /** Points along a polyline no more than `step` apart, its own points included. */
 export const sampleAlong = (points: readonly Point[], step: number): Point[] => {
     const out: Point[] = points.length > 0 ? [points[0]] : [];

@@ -37,7 +37,7 @@ describe("elements", () => {
 
     it("keeps a centred label centred when it widens the box", () => {
         const el = labelElement(
-            { x: 100, y: 50, width: 80, text: "Hi", fontSize: 16, color: "#000", opacity: 1, align: "center" },
+            { x: 100, y: 50, width: 80, text: "Hi", fontSize: 16, color: "#000", modelColor: "#000", opacity: 1, align: "center" },
             "id2",
             tag
         );

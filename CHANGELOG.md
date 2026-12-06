@@ -10,11 +10,16 @@
   filled in, strong areas are hatched and pale ones outlined. The paper or
   board, its frame, the desk and a notebook's ruled lines are left out, and
   so are marks too faint to see.
+- Leaves out lines the photo doesn't show, on plain paper or a whiteboard.
+  A line the model draws twice goes down once.
 - Text becomes handwriting text, sized so words don't overlap, with raised
-  and lowered numbers written as x² or H₂O and CAD symbols such as ⌀.
+  and lowered numbers written as x² or H₂O and CAD symbols such as ⌀. A
+  note written over several lines keeps its lines and the space between
+  them.
 - Pens suit the board's theme. Black, grey and white chalk become Drawdy's
   own ink, so they show on light and dark boards alike; other colours are
-  lightened or darkened just enough to show.
+  lightened or darkened just enough to show. Where the photo shows a pen's
+  colour clearly, the drawing takes it.
 - Even pen widths. Pens grow gently with the picture's size, and a stroke
   keeps its width from end to end.
 - When the model goes round in circles, even with a new name on each copy,

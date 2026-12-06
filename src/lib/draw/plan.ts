@@ -8,7 +8,8 @@
  * coloured areas are hatched.
  */
 
-import type { Dash, Paint, Primitive, ShapePrimitive } from "../svg/scene.ts";
+import { PICTURE_EM } from "../svg/document.ts";
+import type { Dash, Paint, Primitive, ShapePrimitive, TextPrimitive } from "../svg/scene.ts";
 import { chroma, difference, isPaperOn, over, penFor, type BoardTheme, type Pen } from "./color.ts";
 import {
     boundsOf,
@@ -37,6 +38,13 @@ export type Label = {
     text: string;
     fontSize: number;
     color: string;
+    /**
+     * The colour the model's own paint gets, which is `color` unless the
+     * photo picked another pen. Lines of one paragraph are told by it (see
+     * PARAGRAPH): the photo reads each label on its own, so it may pick a
+     * pen for one line and not the next.
+     */
+    modelColor: string;
     opacity: number;
     align: "left" | "center" | "right";
 };
@@ -78,7 +86,7 @@ export type PlanOptions = {
 export type Plan = { strokes: Stroke[]; labels: Label[] };
 
 /** Paint fainter than this isn't worth a stroke. */
-const MIN_ALPHA = 0.06;
+export const MIN_ALPHA = 0.06;
 /**
  * What the picture is drawn on, not something drawn: any fill covering
  * `any` of the drawing, or a plain light one (paper, a page, a whiteboard)
@@ -87,7 +95,7 @@ const MIN_ALPHA = 0.06;
  * a board loses its edge too; any other keeps the part of its edge that
  * isn't the picture's border, unless it covers `whole` of the drawing.
  */
-const SURFACE = { any: 0.4, paper: 0.12, whole: 0.9 } as const;
+export const SURFACE = { any: 0.4, paper: 0.12, whole: 0.9 } as const;
 /**
  * A sheet in a photo, as told from shaded ground, sky or a panel in a
  * picture: a plain colour (chroma up to `chroma`), four-sided, and lying
@@ -105,7 +113,7 @@ const SHEET = { chroma: 0.06, corners: 6, sides: 0.03, edges: 2, touch: 0.01, ed
  */
 const RULING = { span: 0.7, bend: 0.02, thickness: 3 } as const;
 /** Colour differences from the surface (see `difference`): below `unseen` paint doesn't show, below `tint` a fill is a pale wash. */
-const CONTRAST = { unseen: 0.04, tint: 0.2 } as const;
+export const CONTRAST = { unseen: 0.04, tint: 0.2 } as const;
 /**
  * Marks drawn solid, in reference pixels: anything thinner than `thickness`
  * (twice its area over its perimeter, which is the width of a long thin
@@ -150,7 +158,13 @@ export const penUnit = (frame: Rect): number =>
     Math.min(PEN_UNIT.max, Math.max(PEN_UNIT.min, (Math.max(frame.width, frame.height) / REFERENCE_SIZE) ** PEN_GROWTH));
 
 /** Board units per reference pixel of the picture itself: how its SVG was scaled. */
-const pictureUnit = (frame: Rect): number => Math.max(frame.width, frame.height) / REFERENCE_SIZE;
+export const pictureUnit = (frame: Rect): number => Math.max(frame.width, frame.height) / REFERENCE_SIZE;
+
+/** Whether a fill of this area and thickness (twice its area over its perimeter), in board units, is a mark drawn solid (see SOLID). */
+export const isSolid = (area: number, thickness: number, frame: Rect): boolean => {
+    const picture = pictureUnit(frame);
+    return thickness / picture <= SOLID.thickness || area / (picture * picture) <= SOLID.area;
+};
 
 /**
  * The picture's own line widths, in reference pixels, drawn closer to the
@@ -343,8 +357,11 @@ const isRuledLine = (points: readonly Point[], paint: Paint, options: PlanOption
 /** Corners of a spline stroke round off to about this share of its width. */
 const CORNER = 0.5;
 
-/** The pen for a paint: the photo's, if it picked one, else the model's colour made legible. */
-const pickPen = (paint: Paint, options: PlanOptions): Pen => options.pens?.get(paint) ?? penFor(paint.color, options.theme, options.surface);
+/** The model's colour made legible. */
+const modelPen = (paint: Paint, options: PlanOptions): Pen => penFor(paint.color, options.theme, options.surface);
+
+/** The pen for a paint: the photo's, if it picked one, else the model's. */
+const pickPen = (paint: Paint, options: PlanOptions): Pen => options.pens?.get(paint) ?? modelPen(paint, options);
 
 const strokeFrom = (points: Point[], paint: Paint, width: number, dash: Dash, options: PlanOptions, fade = 1): Stroke => {
     const pen = pickPen(paint, options);
@@ -403,7 +420,7 @@ const planShape = (shape: ShapePrimitive, index: number, options: PlanOptions): 
                 ? [[bounds.x, bounds.y + bounds.height / 2], [bounds.x + bounds.width, bounds.y + bounds.height / 2]]
                 : [[bounds.x + bounds.width / 2, bounds.y], [bounds.x + bounds.width / 2, bounds.y + bounds.height]];
             if (!(thickness / picture <= RULING.thickness && spansArea(a, b, options))) outline(outlineWidth(bounds, frame));
-        } else if (thickness / picture <= SOLID.thickness || area / (picture * picture) <= SOLID.area) {
+        } else if (isSolid(area, thickness, frame)) {
             // Writing, a wall, an arrowhead: filled in, with strokes along its length.
             const width = Math.min(thickness, PEN.solidWidth * u);
             const edge = clamp(thickness / 4, 0.5 * u, PEN.outline * u);
@@ -474,12 +491,6 @@ const HANDWRITING_ASCII = [
 ];
 /** Other narrow characters in the handwriting font, or the font it falls back to, in ems. */
 const HANDWRITING_OTHER = 0.62;
-/**
- * About how wide a picture's own text runs, in ems per narrow character: a
- * little above most fonts (Arial, Georgia, Comic Sans: 0.5 to 0.53), so
- * text is fitted only when the board's font is clearly wider.
- */
-const PICTURE_EM = 0.55;
 
 /** How wide `text` is in Drawdy's handwriting font. */
 export const textWidth = (text: string, fontSize: number): number =>
@@ -489,8 +500,8 @@ export const textWidth = (text: string, fontSize: number): number =>
         return sum + (ascii ?? (isWide(code) ? 1 : HANDWRITING_OTHER)) * fontSize;
     }, 0);
 
-/** How much room the picture gives its text along the baseline: its `textLength`, or about what its font takes. */
-const pictureWidth = (p: Extract<Primitive, { kind: "text" }>): number =>
+/** How much room the picture gives its text along the baseline: its `textLength`, or about what its font takes (see PICTURE_EM). */
+export const pictureWidth = (p: TextPrimitive): number =>
     p.textLength ?? [...p.text].reduce((sum, ch) => sum + (isWide(ch.codePointAt(0)!) ? 1 : PICTURE_EM) * p.fontSize + p.letterSpacing, 0);
 
 /**
@@ -517,7 +528,7 @@ const LEVEL = 0.3;
  * Each label takes the room its words take in the picture, so neighbours
  * that don't touch there don't touch on the board.
  */
-const planText = (p: Extract<Primitive, { kind: "text" }>, options: PlanOptions): Label[] => {
+const planText = (p: TextPrimitive, options: PlanOptions): Label[] => {
     const { frame } = options;
     if (p.paint.alpha < MIN_ALPHA || p.fontSize < 2) return [];
     const room = pictureWidth(p);
@@ -548,6 +559,7 @@ const planText = (p: Extract<Primitive, { kind: "text" }>, options: PlanOptions)
             text: p.text,
             fontSize,
             ...penOf(p.paint, options),
+            modelColor: modelPen(p.paint, options).color,
             align: !level || p.anchor === "middle" ? "center" : p.anchor === "end" ? "right" : "left",
         },
     ];
@@ -670,7 +682,8 @@ export const clearOf = (lines: readonly Label[], placed: readonly Label[], ink: 
     const least = Math.min(1, CLEAR.min / (paragraph?.scale ?? 1));
     const scales = Array.from({ length: CLEAR.steps }, (_, k) => 1 - ((1 - least) * (k + 1)) / CLEAR.steps).filter((scale) => scale < 1);
     const moved = (block: readonly Label[], { dx, dy }: { dx: number; dy: number }) => block.map((l) => ({ ...l, x: l.x + dx, y: l.y + dy }));
-    // A small mark beside a big word only (an exponent, a degree sign) sits in that word's box by right (see RESTATED).
+    // A small mark beside a big word only (an exponent, a degree sign) sits in that word's box by right (see RESTATED):
+    // it may move or shrink, but never both at once, and stays where it is if neither alone parts it from the words.
     const marks = !crossed && near.every(([line, p]) => p.fontSize > RESTATED.size * line.fontSize);
     // Each stage is tried only if the ones before clear nothing: moves, then each size from the largest,
     // shrunk where it is and then moved too, for words that barely fit the bubble they sit in, or the gap
@@ -697,9 +710,10 @@ export const clearOf = (lines: readonly Label[], placed: readonly Label[], ink: 
 };
 
 /**
- * Separate texts the picture writes as one paragraph or list: a line in the
- * same pen as a line written above it (colours within `pen` of each other),
- * the two sizes within `size` times each other, its letters' middle `pitch`
+ * Separate texts the picture writes as one paragraph or list: a line the
+ * model writes in the same pen as a line written above it (`modelColor`
+ * within `pen` of each other, whatever pens the photo picks), the two
+ * sizes within `size` times each other, its letters' middle `pitch`
  * of its ems below that line's (from where its tall letters clear the
  * baseline above, as a paragraph's do, to a loose line and a half), the
  * edges both are anchored by within `indent` ems (which takes in a list
@@ -739,7 +753,7 @@ const continues = (line: Label, above: Label, ink: readonly Ink[]): boolean => {
         line.align === above.align &&
         Math.abs(anchorOf(line) - anchorOf(above)) <= PARAGRAPH.indent * line.fontSize &&
         Math.max(line.fontSize, above.fontSize) <= PARAGRAPH.size * Math.min(line.fontSize, above.fontSize) &&
-        (line.color === above.color || difference(line.color, above.color) <= PARAGRAPH.pen) &&
+        (line.modelColor === above.modelColor || difference(line.modelColor, above.modelColor) <= PARAGRAPH.pen) &&
         !parted(line, above, ink)
     );
 };

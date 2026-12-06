@@ -4,7 +4,7 @@
  * the same and costs the board far fewer elements.
  */
 
-import { boundsOf, sampleAlong, segmentDistance, type Point, type Rect } from "./geometry.ts";
+import { boundsOf, liesAlong, sampleAlong, type Rect } from "./geometry.ts";
 import type { Stroke } from "./plan.ts";
 
 /**
@@ -18,10 +18,6 @@ import type { Stroke } from "./plan.ts";
  * so a stroke across the drawing fills the same few cells at any size.
  */
 const ON_TOP = { slack: 0.25, min: 0.25, thin: 0.5, cells: 15 } as const;
-
-/** Whether every point of `points` lies within `d` of the polyline `path`. */
-const liesAlong = (points: readonly Point[], path: readonly Point[], d: number) =>
-    points.every((p) => path.some((q, i) => (i === 0 ? path.length === 1 && Math.hypot(p[0] - q[0], p[1] - q[1]) <= d : segmentDistance(p, path[i - 1], q) <= d)));
 
 /** Whether `inner` lies inside `outer` grown by `d`. */
 const contains = (outer: Rect, inner: Rect, d: number) =>

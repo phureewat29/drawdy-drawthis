@@ -282,23 +282,27 @@ shapes are down within about 5.
    alone clears it, it shrinks and moves at once, within the same
    limits: that fits words that barely fit the bubble or box they sit
    in, and parts a note from one beside it that the model wrote it into.
-   A small mark beside a big word only (an exponent, a degree sign) is
-   left where it is, and so is a label that only touches a speck, a
-   stroke under half an em both ways, such as a dot or a stray tick. If
-   nothing clears both, it clears the other labels, over as few strokes
-   as it can, since words over words read worst. Strokes the model draws
-   later can't be known yet, so a label may still end up under an arrow
-   drawn after it. The lines of one note move and shrink as one, so they
-   keep their size, spacing and left edge, and never push each other.
+   A small mark beside a big word only (an exponent, a degree sign) may
+   move or shrink, but never both at once: if neither alone parts it from
+   the other words, it stays where it is, in the big word's box. A label
+   that only touches a speck, a stroke under half an em both ways, such
+   as a dot or a stray tick, stays where it is. If nothing clears both,
+   it clears the other labels, over as few strokes as it can, since
+   words over words read worst. Strokes the model draws later can't be
+   known yet, so a label may still end up under an arrow drawn after it.
+   The lines of one note move and shrink as one, so they keep their
+   size, spacing and left edge, and never push each other.
 
    The model also writes a paragraph or list as one `<text>` a line. A
-   line is taken as the next line of the one above it when they share a
-   pen (colours close enough to pass for one ink), their sizes are within
-   1.25 times each other, it sits 0.8 to 1.6 of its ems below (from where
-   its tall letters clear the baseline above, as in a paragraph), the
-   edges they are anchored by are within 2.5 em (a list item's hanging
-   indent included), and no stroke runs between them across half the
-   width they share (a box's edge, a rule, an underline). Such a line
+   line is taken as the next line of the one above it when the model wrote
+   them in one pen (colours close enough to pass for one ink; the photo
+   reads each line on its own, so its pens don't count), their sizes are
+   within 1.25 times each other, it sits 0.8 to 1.6 of its ems below
+   (from where its tall letters clear the baseline above, as in a
+   paragraph), the edges they are anchored by are within 2.5 em (a list
+   item's hanging indent included), and no stroke runs between them
+   across half the width they share (a box's edge, a rule, an
+   underline). Such a line
    then sits under the line above as the lines of one note do: it takes
    that line's move and scale, keeps the picture's spacing to it rather
    than being pushed off it. If it has to clear something else, it never
