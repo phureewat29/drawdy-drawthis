@@ -1,6 +1,8 @@
 import { describe, expect, it } from "@jest/globals";
+import type { Dash, ShapePrimitive } from "../svg/scene.ts";
 import { ADAPTIVE_INK, labOf, toLinear } from "./color.ts";
-import { photoPen, readInk, type Photo } from "./photo.ts";
+import type { Point } from "./geometry.ts";
+import { createPhotoInk, photoPen, readInk, type Photo } from "./photo.ts";
 import type { Stroke } from "./plan.ts";
 import { createSketcher } from "./sketcher.ts";
 
@@ -91,23 +93,35 @@ describe("reading ink from the photo", () => {
             expect(photoPen(onNote, paint(model), "dark")).toBeNull();
         }
     });
+
+    it("takes the colour of thin writing the photo washes out to grey, where the model guessed grey", () => {
+        const white = pixels("#fbfbfb", 100);
+        const washed = readInk([...pixels("#fbfbfb", 200), ...pixels("#2e8082", 50), ...pixels("#b4b8b8", 40)], white, "#555555");
+        expect(washed?.neutral).toBe(false);
+        expect(Math.abs(hue(washed!.color) - hue("#2e8082"))).toBeLessThan(0.4);
+        // Grey as strong as the colour beside it is grey ink: the guess stands.
+        const grey = readInk([...pixels("#fbfbfb", 200), ...pixels("#3a3a3a", 60), ...pixels("#2e8082", 40)], white, "#555555");
+        expect(grey?.neutral).toBe(true);
+    });
 });
 
-describe("drawing with the photo's colours", () => {
-    /** A `width` × `height` photo of `board`, with `ink` wherever `at` says. */
-    const photoOf = (width: number, height: number, board: string, at: (x: number, y: number) => string | null): Photo => {
-        const data = new Uint8ClampedArray(width * height * 4);
-        for (let y = 0; y < height; y++) {
-            for (let x = 0; x < width; x++) {
-                const [r, g, b] = bytes(at(x, y) ?? board);
-                data.set([r, g, b, 255], 4 * (y * width + x));
-            }
+/** A `width` × `height` photo of `board`, with ink wherever `at` says. */
+const photoOf = (width: number, height: number, board: string, at: (x: number, y: number) => string | null): Photo => {
+    const data = new Uint8ClampedArray(width * height * 4);
+    for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+            const [r, g, b] = bytes(at(x, y) ?? board);
+            data.set([r, g, b, 255], 4 * (y * width + x));
         }
-        return { width, height, data };
-    };
-    // A red line across at y = 30, and dark letters at the label's place; nothing at y = 70.
+    }
+    return { width, height, data };
+};
+
+describe("drawing with the photo's colours", () => {
+    // A red line across at y = 30, a grey one at y = 70, and dark letters at the label's place.
     const photo = photoOf(200, 100, BLUISH, (x, y) =>
         x >= 20 && x <= 180 && Math.abs(y - 30) <= 1 ? "#b8322e"
+        : x >= 20 && x <= 180 && Math.abs(y - 70) <= 1 ? "#5a5d63"
         : y >= 83 && y <= 90 && [22, 23, 27, 28].includes(x) ? "#26272b"
         : null
     );
@@ -116,7 +130,7 @@ describe("drawing with the photo's colours", () => {
     const FRAME = { x: 0, y: 0, width: 600, height: 600 };
     const along = (strokes: Stroke[], y: number) => strokes.filter((s) => s.points.every((p) => Math.abs(p[1] - (150 + 3 * y)) < 6));
 
-    it("draws the photo's marker colours where it shows ink, and the model's elsewhere", () => {
+    it("draws the photo's marker colours where it shows them, and the model's elsewhere", () => {
         const { strokes, labels } = createSketcher({ frame: FRAME, theme: "dark", photo }).feed(SVG);
         expect(along(strokes, 30).length).toBeGreaterThan(0);
         for (const stroke of along(strokes, 30)) expect(Math.abs(hue(stroke.color) - hue("#b8322e"))).toBeLessThan(0.4);
@@ -129,5 +143,80 @@ describe("drawing with the photo's colours", () => {
         const { strokes, labels } = createSketcher({ frame: FRAME, theme: "dark" }).feed(SVG);
         expect(along(strokes, 30).every((s) => s.color === ADAPTIVE_INK)).toBe(true);
         expect(labels[0].color).not.toBe(ADAPTIVE_INK);
+    });
+
+    it("leaves out a line the photo has no ink along, and draws it without a photo", () => {
+        const made = SVG.replace("</svg>", `<path d="M20 50H180" fill="none" stroke="#777" stroke-width="2"/></svg>`);
+        expect(along(createSketcher({ frame: FRAME, theme: "dark", photo }).feed(made).strokes, 50)).toHaveLength(0);
+        expect(along(createSketcher({ frame: FRAME, theme: "dark" }).feed(made).strokes, 50).length).toBeGreaterThan(0);
+    });
+});
+
+describe("checking the drawing against the photo", () => {
+    // Plain paper, 400 × 300, mapped one to one onto the board.
+    const PAPER = "#f6f7f8";
+    const DRAWING = { x: 0, y: 0, width: 400, height: 300 };
+    const across = (x: number, y: number, at: number) => x >= 40 && x <= 360 && Math.abs(y - at) <= 1;
+    const photo = photoOf(400, 300, PAPER, (x, y) =>
+        // A marker line at y = 40, a dashed one at y = 80, a faint one at y = 120; nothing at y = 140.
+        across(x, y, 40) ? "#2b2d33"
+        : across(x, y, 80) && (x - 40) % 14 < 8 ? "#2b2d33"
+        : across(x, y, 120) ? "#c4c8ce"
+        // A box with no right side.
+        : x >= 60 && x <= 160 && y >= 160 && y <= 260 && (Math.abs(x - 60) <= 1 || Math.abs(y - 160) <= 1 || Math.abs(y - 260) <= 1) ? "#2b2d33"
+        // A solid square, and a square's outline.
+        : x >= 220 && x <= 260 && y >= 160 && y <= 200 ? "#2b2d33"
+        : x >= 300 && x <= 360 && y >= 160 && y <= 220 && (Math.abs(x - 300) <= 1 || Math.abs(x - 360) <= 1 || Math.abs(y - 160) <= 1 || Math.abs(y - 220) <= 1) ? "#c0302c"
+        : null
+    );
+    const ink = createPhotoInk(photo, DRAWING);
+    const shape = (points: Point[], { closed = false, color = "#333333", dash = "solid" as Dash, fill = null as string | null } = {}): ShapePrimitive => ({
+        kind: "shape",
+        outline: [{ points, closed }],
+        fill: fill ? paint(fill) : null,
+        fillRule: "nonzero",
+        stroke: fill ? null : { paint: paint(color), width: 2, dash },
+    });
+    const box = (x0: number, y0: number, x1: number, y1: number): Point[] => [
+        [x0, y0],
+        [x1, y0],
+        [x1, y1],
+        [x0, y1],
+    ];
+
+    it("drops a line the photo has no ink along, and keeps real, dashed and faint ones", () => {
+        expect(ink.check(shape([[40, 141], [360, 139]]), "#ffffff")).toBeNull();
+        // The model's lines sit a little off the photo's.
+        for (const kept of [shape([[42, 42], [358, 39]]), shape([[40, 80], [360, 80]], { dash: "dashed" }), shape([[40, 118], [360, 121]], { color: "#777777" })]) {
+            expect(ink.check(kept, "#ffffff")).toBe(kept);
+        }
+    });
+
+    it("keeps the sides of a box the photo draws, and drops the one it doesn't", () => {
+        const checked = ink.check(shape(box(60, 160, 160, 260), { closed: true }), "#ffffff") as ShapePrimitive;
+        expect(checked.outline).toHaveLength(3);
+        expect(checked.outline.some((l) => l.points.every((p) => p[0] === 160))).toBe(false);
+    });
+
+    it("draws a fill the photo shows only the outline of as that outline, and keeps a solid one", () => {
+        const solid = shape(box(220, 160, 260, 200), { closed: true, fill: "#333333" });
+        expect(ink.check(solid, "#ffffff")).toBe(solid);
+        const outlined = ink.check(shape(box(300, 160, 360, 220), { closed: true, fill: "#d03030" }), "#ffffff") as ShapePrimitive;
+        expect(outlined.fill).toBeNull();
+        expect(outlined.stroke?.paint.color).toBe("#d03030");
+        expect(outlined.outline[0].closed).toBe(true);
+    });
+
+    it("changes nothing where the photo is busy", () => {
+        const busy = createPhotoInk(photoOf(400, 300, PAPER, (x, y) => ((x * 7 + y * 13) % 5 < 2 ? "#6a6058" : null)), DRAWING);
+        const made = shape([[40, 141], [360, 139]]);
+        const filled = shape(box(300, 160, 360, 220), { closed: true, fill: "#d03030" });
+        expect(busy.check(made, "#ffffff")).toBe(made);
+        expect(busy.check(filled, "#ffffff")).toBe(filled);
+    });
+
+    it("leaves text alone", () => {
+        const text = { kind: "text", text: "made up", x: 40, y: 140, fontSize: 12, anchor: "start", angle: 0, letterSpacing: 0, paint: paint("#333333") } as const;
+        expect(ink.check(text as never, "#ffffff")).toBe(text);
     });
 });

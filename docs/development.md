@@ -204,6 +204,9 @@ shapes are down within about 5.
    the background's own grain if that is more. Each ink pixel votes for
    black or grey, or for its hue. The model's colour is the first guess:
    if a quarter of the ink has its hue, the photo picks only the shade.
+   Grey is a weaker guess on plain paper or a whiteboard: blur and a
+   photo's coarse colour wash a thin line or letter out to grey first, so
+   there only grey as strong as the commonest colour counts for it.
    Otherwise one colour needs 60% of the ink to win. The pen takes the
    median of the strongest tenth of the winning pixels, so a faded marker
    still reads as its colour, made legible as above. Clear black ink on
@@ -213,6 +216,34 @@ shapes are down within about 5.
    busy background, and for big fills and surfaces, which the photo is too
    mixed to judge. If the picture doesn't decode (an SVG, or no
    `OffscreenCanvas`), every pen keeps the model's colour.
+
+   The photo also checks the model's shapes, but only on plain paper or a
+   whiteboard: a background no grainier than 0.1 in OKLab. The model
+   sometimes fills a box or a chart that the photo only outlines. A fill
+   whose inside, away from its edge, is less than a quarter ink in the
+   photo is drawn as its outline. A small solid mark (writing, an
+   arrowhead, a dot) keeps its fill unless less than 70% of its inside is
+   ink and its edge holds a thin line in the photo. Fills that cover 12%
+   of the drawing or more, pale washes and surfaces stay as they are.
+
+   Then each line, and each side of a box with up to six corners, needs ink
+   along a quarter of its length, or it goes: the model sometimes adds tick
+   marks, underlines or whole curves that the photo doesn't have. Ink
+   counts within the line's half width plus 0.6% of the photo's long side
+   (6 pixels at 1,024), and only where it runs along the line. Ink more
+   than twice the line's width across is a crossing line or a letter,
+   unless it also runs on along the line, as a wall does. Gaps of up to
+   twice that reach count as ink, so dashed lines and a marker skipping on
+   the board stay. A line shorter than two reaches is too short to judge
+   this way: it goes only if no ink lies near it at all. Text, lines paler
+   than 0.25 from white in OKLab, and anything on a busy or coloured
+   background stay. Without a photo, nothing changes.
+
+   The model sometimes draws the same curve three, five or ten times over.
+   A stroke that lies within a quarter of its width of one already drawn
+   is left out, if it has the same colour, is no wider, no stronger and no
+   more solid, and is at least half as wide. A thin line on a thick one,
+   such as a cross on a wall, is a detail and stays.
 6. Each line of a `<text>` becomes its own handwriting text element, at
    its own place. The model writes a wrapped note as one `<text>` with a
    tspan for each line. A tspan that sets its own `y`, or its `x` with a
@@ -297,9 +328,10 @@ the picture as on the board. Add `--photo source.jpg` to take pen colours
 from the source picture as the extension does; it shows on the left in
 place of the SVG and sets the aspect. On 87 sample outputs of the model, a
 drawing takes a median of 4 ms to plan (35 ms at most) and needs a median
-of 330 strokes (2,400 at most). Reading the photo adds 10 to 20 ms to a
-drawing (about 35 ms the first time, before the code warms up), spread
-over the drawing as the model writes.
+of 330 strokes (2,400 at most). Reading the photo and checking the drawing
+against it adds 10 to 30 ms to a drawing (up to about 70 ms the first
+time, before the code warms up), spread over the drawing as the model
+writes.
 
 ## Development
 
@@ -356,8 +388,13 @@ step.
 - Colours are picked for the theme at the moment of drawing. Greys and
   blacks in drawings follow later theme changes; other colours do not.
 - Pens take the photo's colour only where the model's line or label lies
-  on the ink. A line the model makes up, or a label that runs across
-  several lines of writing, keeps the model's colour.
+  on the ink. A label that runs across several lines of writing, or a line
+  that runs over several inks, keeps the model's colour. So does a line
+  whose colour the photo washes out almost to grey, as thin chart lines in
+  a blurry photo can be.
+- The photo can drop a line the model made up only where no ink runs along
+  it. Tick marks through writing, or a zigzag beside a real chart line,
+  find ink there and stay. So do made-up fills that lie on real ink.
 - Rotated pictures are drawn unrotated, at their unrotated size.
 - Turned text is laid level, so long turned labels can overlap their
   neighbours.

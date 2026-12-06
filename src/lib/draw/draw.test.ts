@@ -500,6 +500,21 @@ describe("sketcher", () => {
         expect(labels.map((l) => l.y)).toHaveLength(2);
     });
 
+    it("draws a curve the model repeats on top of itself once", () => {
+        const curve = (d: string, extra = "") => `<path d="${d}" fill="none" stroke="#3366cc" stroke-width="2"${extra}/>`;
+        const wave = "M10 50Q30 10 50 50T90 50";
+        const { strokes } = createSketcher({ frame: FRAME, theme: "dark" }).feed(
+            // Three copies, one a hair off and one run backwards, then part of it again, thinner.
+            `<svg viewBox="0 0 200 100">${curve(wave)}${curve("M10 50.2Q30 10.2 50 50.2T90 50.2")}${curve("M90 50Q70 90 50 50T10 50")}${curve("M10 50Q30 10 50 50", ' stroke-width="1"')}` +
+                // Close beside it, wider, or another colour: drawn.
+                `${curve("M10 56Q30 16 50 56T90 56")}${curve(wave, ' stroke-width="4"')}${curve(wave, ' stroke="#cc3333"')}</svg>`
+        );
+        const wide = strokes.filter((s) => s.width > strokes[0].width);
+        expect(strokes.filter((s) => s.color === strokes[0].color && s.width === strokes[0].width)).toHaveLength(2);
+        expect(wide).toHaveLength(1);
+        expect(new Set(strokes.map((s) => s.color)).size).toBe(2);
+    });
+
     it("notices one tag that never ends", () => {
         const sketcher = createSketcher({ frame: FRAME, theme: "light" });
         // A long tag that ends is fine.

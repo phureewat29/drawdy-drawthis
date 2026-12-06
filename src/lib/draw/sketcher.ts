@@ -11,6 +11,7 @@ import { fitViewBox, parseViewBox, type Matrix, type ViewBox } from "../svg/tran
 import type { Rect } from "./geometry.ts";
 import { createLoopGuard, type Rut } from "./loops.ts";
 import { createPhotoInk, type Photo, type PhotoInk } from "./photo.ts";
+import { createRepeats } from "./repeats.ts";
 import { clearOf, inkOf, penUnit, planPrimitive, restates, sheetOf, surfaceOf, WHITE_PAPER, type BoardTheme, type Ink, type Label, type Plan, type Sheet, type Stroke } from "./plan.ts";
 
 export type SketchOptions = {
@@ -100,6 +101,8 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
     const written: Label[] = [];
     /** Strokes drawn so far, for labels to keep clear of. */
     const ink: Ink[] = [];
+    /** Strokes drawn so far, so one the model draws again on top goes down once. */
+    const repeats = createRepeats();
     /** The scale text of each size is written at: the first text of a size sets it (see `textScale`). */
     const scales = new Map<number, number>();
     const textScale = (fontSize: number, wanted: number) => {
@@ -121,15 +124,19 @@ export const createSketcher = (options: SketchOptions): Sketcher => {
             const area = drawing;
             /** This element's labels: the lines of one text, cleared together. */
             const lines: Label[] = [];
-            for (const primitive of reader.primitivesOf(node)) {
+            for (const found of reader.primitivesOf(node)) {
+                // The photo may show a fill to be only an outline, and lines the model made up (see `photo.ts`).
+                const primitive = photoInk && !surfaceOf(found, area, surface) && !sheetOf(found, area, surface) ? photoInk.check(found, surface) : found;
+                if (!primitive) continue;
                 // A surface is drawn against the one beneath it; what follows sits on it.
                 const pens = photoInk?.pensFor(primitive, options.theme, surface);
                 const plan = planPrimitive(primitive, count, { theme: options.theme, frame: area, surface, sheets, textScale, pens });
                 const sheet = sheetOf(primitive, area, surface);
                 if (sheet) sheets.push(sheet);
                 surface = surfaceOf(primitive, area, surface) ?? surface;
-                strokes.push(...plan.strokes);
-                ink.push(...plan.strokes.map(inkOf));
+                const fresh = repeats.fresh(plan.strokes);
+                strokes.push(...fresh);
+                ink.push(...fresh.map(inkOf));
                 lines.push(...plan.labels.filter((label) => !isTwin(label)));
             }
             if (lines.length > 0) {
