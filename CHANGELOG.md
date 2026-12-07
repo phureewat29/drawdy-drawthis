@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.3
+
+- The setup screen says that a model redraws the photo, and its button
+  reads **Download model**.
+
 ## 1.0.2
 
 - transformers.js now loads through an import map that pins its hash, so
