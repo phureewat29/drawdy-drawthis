@@ -8,8 +8,6 @@ export type RepoFile = { repo: Repo; file: ModelFile };
 type DepotDeps = {
     config: WebviewConfig;
     post: (message: WebviewToDriver) => void;
-    /** Imports a module from its source, never from a web address; `import()` lives in the generated script (see driver/webview-html.ts). */
-    importModule: (source: Blob) => Promise<unknown>;
 };
 
 export type Depot = {
@@ -30,7 +28,7 @@ export type Depot = {
  * there to transformers.js. Self-contained: the driver serializes this function into the webview,
  * so it may use only its parameters, browser globals and what it defines itself.
  */
-export const createDepot = ({ config, post, importModule }: DepotDeps): Depot => {
+export const createDepot = ({ config, post }: DepotDeps): Depot => {
     const { model: MODEL, reader: READER } = config;
     /** Stored in pieces this size, so an interrupted download resumes. */
     const CHUNK_BYTES = 64 * 1024 * 1024;
@@ -70,11 +68,9 @@ export const createDepot = ({ config, post, importModule }: DepotDeps): Depot =>
     ];
     const pinned = new Map<string, RepoFile>(everyFile.map((wanted) => [urlOf(wanted), wanted]));
 
-    /** The one call that reaches the network: it downloads the pinned model files and transformers.js, and refuses any other URL. */
+    /** The one call that reaches the network: it downloads the pinned model files and refuses any other URL. */
     const request = (url: string, init?: RequestInit): Promise<Response> =>
-        pinned.has(url) || url === config.transformers.url
-            ? fetch(url, init)
-            : Promise.reject(new Error(`Draw This! downloads only its pinned files, not ${url}`));
+        pinned.has(url) ? fetch(url, init) : Promise.reject(new Error(`Draw This! downloads only its pinned model files, not ${url}`));
 
     type Manifest = { chunks: number; complete: boolean };
     const readManifest = async (wanted: RepoFile): Promise<Manifest | null> => {
@@ -190,11 +186,6 @@ export const createDepot = ({ config, post, importModule }: DepotDeps): Depot =>
         report(true);
     };
 
-    const sha256 = async (blob: Blob) =>
-        Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer())), (b) =>
-            b.toString(16).padStart(2, "0")
-        ).join("");
-
     /** Lists what transformers.js fetched beyond the pinned files (ONNX Runtime's WebAssembly), for `clear`. */
     const CACHE_INDEX = "cache-index";
     const cacheKeyFor = (url: string) => `cache/${url}`;
@@ -218,23 +209,26 @@ export const createDepot = ({ config, post, importModule }: DepotDeps): Depot =>
         },
     };
 
-    /** From jsDelivr, since the marketplace allows no npm imports; pinned by SHA-256 and kept with the models. */
-    const fetchLibrary = async (): Promise<Transformers> => {
-        const { url, sha256: expected } = config.transformers;
-        const key = cacheKeyFor(url);
-        const cached = blobOf(await storeGet(key));
-        const fetched = async (): Promise<Blob> => {
-            const response = await request(url);
-            if (!response.ok) throw new Error(`Could not download transformers.js (HTTP ${response.status})`);
-            return response.blob();
-        };
-        const source: Blob = cached ?? (await fetched());
-        if ((await sha256(source)) !== expected) throw new Error("transformers.js did not match its pinned SHA-256");
-        if (!cached) {
-            await storePut(key, { blob: source });
-            await rememberCacheKey(key);
-        }
-        const lib = (await importModule(new Blob([source], { type: "text/javascript" }))) as Transformers;
+    /**
+     * transformers.js as the import map names it (see driver/webview-html.ts), so the browser loads it only
+     * if it matches the pinned hash. A module script, since compilers rewrite `import()` with helpers the
+     * webview lacks. The browser keeps a failed module for the page's life: a retry needs a reload.
+     */
+    const importLibrary = () =>
+        new Promise<Transformers>((resolve, reject) => {
+            const LOADED = "drawthis:transformers";
+            addEventListener(LOADED, (event) => resolve((event as CustomEvent<Transformers>).detail), { once: true });
+            const script = document.createElement("script");
+            script.type = "module";
+            script.textContent = `import * as lib from "transformers"; dispatchEvent(new CustomEvent("${LOADED}", { detail: lib }));`;
+            script.addEventListener("error", () =>
+                reject(new Error("Could not load transformers.js from jsDelivr, or it did not match its pinned hash. Reload the page to try again."))
+            );
+            document.head.append(script);
+        });
+
+    const loadLibrary = async (): Promise<Transformers> => {
+        const lib = await importLibrary();
         lib.env.allowLocalModels = false;
         lib.env.allowRemoteModels = true;
         lib.env.useBrowserCache = false;
@@ -244,7 +238,7 @@ export const createDepot = ({ config, post, importModule }: DepotDeps): Depot =>
     };
     let loading: Promise<Transformers> | null = null;
     const library = () => {
-        loading ??= fetchLibrary().catch((err: unknown) => {
+        loading ??= loadLibrary().catch((err: unknown) => {
             loading = null;
             throw err;
         });

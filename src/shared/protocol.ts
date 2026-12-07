@@ -69,10 +69,10 @@ type Precision = g.Infer<typeof precision>;
 export const downloadSize = (precision: Precision): number =>
     [...MODEL.shared, ...MODEL[precision].files, ...READER.detector.files, ...READER.recogniser.files].reduce((sum, f) => sum + f.size, 0);
 
-/** Loaded at runtime (the marketplace bans npm imports) and hash-checked. */
+/** Loaded at runtime (the marketplace bans npm imports) through the webview's import map: the browser refuses it unless it matches `integrity`. */
 export const TRANSFORMERS = {
     url: "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/dist/transformers.min.js",
-    sha256: "8b5a3171f8876bab2b1820a7d65eb87628e3d30bb5ea85b9dd398e76eb34decb",
+    integrity: "sha256-i1oxcfiHa6srGCCn1l64dijj0wu16oW53TmOdus03ss=",
 } as const;
 
 export type Crop = { topLeft: [number, number]; bottomRight: [number, number] };
@@ -80,7 +80,6 @@ export type Crop = { topLeft: [number, number]; bottomRight: [number, number] };
 export type WebviewConfig = {
     model: typeof MODEL;
     reader: typeof READER;
-    transformers: typeof TRANSFORMERS;
     downloadBytes: Record<Precision, number>;
 };
 

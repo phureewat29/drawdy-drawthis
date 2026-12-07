@@ -9,18 +9,17 @@ type Factories = {
     createEngine: typeof createEngine;
     createReader: typeof createReader;
     createPanel: typeof createPanel;
-    importModule: (source: Blob) => Promise<unknown>;
 };
 
 /** The factories arrive as arguments because each is serialized into the webview on its own (see driver/webview-html.ts). */
 export const webviewMain = (
     config: WebviewConfig,
-    { createDepot, createEngine, createReader, createPanel, importModule }: Factories
+    { createDepot, createEngine, createReader, createPanel }: Factories
 ): void => {
     const api = acquireDrawdyApi();
     const post = (message: WebviewToDriver) => api.postMessage(message);
     const panel = createPanel({ post, document, downloadBytes: config.downloadBytes });
-    const depot = createDepot({ config, post, importModule });
+    const depot = createDepot({ config, post });
     // One job at a time across both models: a drawing never races a load, a reading or a removal.
     let queue: Promise<unknown> = Promise.resolve();
     const enqueue = (job: () => Promise<unknown>) => {

@@ -131,9 +131,11 @@ its own, so the driver keeps files in Drawdy's `kv-storage` (IndexedDB on
 Drawdy's origin, which takes Blobs). The engine stores each file in 64 MB
 pieces as they arrive, so an interrupted download resumes with a range
 request from the first missing piece. When transformers.js asks its custom
-cache for a file, the engine joins the pieces into one Blob. transformers.js
-comes from jsDelivr and must match a pinned SHA-256; ONNX Runtime's
-WebAssembly goes through the same cache. An unused model is disposed after
+cache for a file, the engine joins the pieces into one Blob. Every model
+download goes through one function that requests only the pinned files.
+transformers.js loads from jsDelivr through the webview's import map, which
+gives its SHA-256: the browser refuses any other file. ONNX Runtime's
+WebAssembly goes through the custom cache. An unused model is disposed after
 15 minutes.
 
 **Generating.** The engine crops the picture, flattens it onto white, scales
