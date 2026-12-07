@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.2
+
+- transformers.js now loads through an import map that pins its hash, so
+  the browser itself refuses any other file. If it cannot load, reload the
+  page to try again.
+
 ## 1.0.1
 
 - Every download now goes through one request that fetches only the
