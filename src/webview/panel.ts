@@ -68,7 +68,7 @@ export const createPanel = ({ post, document, downloadBytes }: PanelDeps): Panel
         const e = s.engine;
         $("setup-size").textContent = size();
         $<HTMLButtonElement>("download").disabled = loading();
-        $("download-label").textContent = loading() ? "Downloading…" : e.phase === "error" ? "Try again" : "Download";
+        $("download-label").textContent = loading() ? "Downloading…" : e.phase === "error" ? "Try again" : "Download model";
         const ready = readiness();
         $("setup-progress").hidden = ready === null;
         if (ready) {

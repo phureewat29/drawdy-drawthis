@@ -20,7 +20,7 @@ it does and how to use it, see the [README](../README.md).
    button to open the new version. The first time, allow drawdy.io to reach
    your local network, and allow the permissions Drawdy asks for.
 2. **Set it up once.** Paste a picture onto the board, open the panel and
-   press **Download (2.7 GB)**. The files come from Hugging Face and
+   press **Download model**. The files come from Hugging Face and
    jsDelivr and stay in your browser, so later reloads skip this step. Then
    select the picture and press **Draw This!**.
 3. **Check the marketplace build.** `npm run check` builds the bundle the

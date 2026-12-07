@@ -98,7 +98,7 @@ export const createRuntime = (args: Parameters<DriverModule["activate"]>[0]): Ru
             safely(async () => {
                 await openPanel();
                 if (!setupDone) {
-                    notify("Draw This! needs its one-time download first. Choose Download above.", "info");
+                    notify("Draw This! needs its one-time download first. Choose Download model above.", "info");
                     return;
                 }
                 await runner.start();

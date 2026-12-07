@@ -95,9 +95,9 @@ export const panelBody = (appIcon: string) => `
 
   <section id="setup" class="intro" hidden>
     <div class="mark">${appIcon}</div>
-    <h2>Redraw a photo by hand</h2>
-    <p class="muted">Select a photo of whiteboard notes, a sketch or a plan and watch it get redrawn beside it, stroke by stroke. It runs in your browser after a one-time download of <b id="setup-size">2.5 GB</b>.</p>
-    <button id="download" class="action primary" type="button">${ICONS.download}<span id="download-label">Download</span></button>
+    <h2>Let a model redraw your photo</h2>
+    <p class="muted">Select a photo of whiteboard notes, a sketch or a plan, and the model redraws it beside the photo, stroke by stroke. Download the model once (<b id="setup-size">2.5 GB</b>) and it runs in your browser.</p>
+    <button id="download" class="action primary" type="button">${ICONS.download}<span id="download-label">Download model</span></button>
     <div id="setup-progress" class="status" hidden>
       <div class="bar"><div></div></div>
       <span id="setup-detail" class="muted small"></span>
