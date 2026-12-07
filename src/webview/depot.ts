@@ -8,8 +8,8 @@ export type RepoFile = { repo: Repo; file: ModelFile };
 type DepotDeps = {
     config: WebviewConfig;
     post: (message: WebviewToDriver) => void;
-    /** `import()` from the generated script (see driver/webview-html.ts). */
-    importModule: (url: string) => Promise<unknown>;
+    /** Imports a module from its source, never from a web address; `import()` lives in the generated script (see driver/webview-html.ts). */
+    importModule: (source: Blob) => Promise<unknown>;
 };
 
 export type Depot = {
@@ -64,6 +64,18 @@ export const createDepot = ({ config, post, importModule }: DepotDeps): Depot =>
     const chunkKey = (wanted: RepoFile, index: number) => `${fileKey(wanted)}#${index}`;
     const chunkCount = (size: number) => Math.max(1, Math.ceil(size / CHUNK_BYTES));
 
+    const everyFile: RepoFile[] = [
+        ...[...MODEL.shared, ...MODEL.fp16.files, ...MODEL.fp32.files].map((file) => ({ repo: MODEL, file })),
+        ...[READER.detector, READER.recogniser].flatMap((repo) => repo.files.map((file) => ({ repo, file }))),
+    ];
+    const pinned = new Map<string, RepoFile>(everyFile.map((wanted) => [urlOf(wanted), wanted]));
+
+    /** The one call that reaches the network: it downloads the pinned model files and transformers.js, and refuses any other URL. */
+    const request = (url: string, init?: RequestInit): Promise<Response> =>
+        pinned.has(url) || url === config.transformers.url
+            ? fetch(url, init)
+            : Promise.reject(new Error(`Draw This! downloads only its pinned files, not ${url}`));
+
     type Manifest = { chunks: number; complete: boolean };
     const readManifest = async (wanted: RepoFile): Promise<Manifest | null> => {
         const value = await storeGet(fileKey(wanted));
@@ -112,13 +124,13 @@ export const createDepot = ({ config, post, importModule }: DepotDeps): Depot =>
         let have = manifest?.chunks ?? 0;
         const from = have * CHUNK_BYTES;
         const url = urlOf(wanted);
-        let response = await fetch(url, from > 0 ? { headers: { Range: `bytes=${from}-` } } : undefined);
+        let response = await request(url, from > 0 ? { headers: { Range: `bytes=${from}-` } } : undefined);
         if (from > 0 && response.status === 200) {
             // The server sent the whole file instead: start over.
             onBytes(-from);
             have = 0;
         } else if (from > 0 && response.status === 416) {
-            response = await fetch(url);
+            response = await request(url);
             onBytes(-from);
             have = 0;
         }
@@ -192,11 +204,6 @@ export const createDepot = ({ config, post, importModule }: DepotDeps): Depot =>
         if (!keys.includes(key)) await storePut(CACHE_INDEX, { keys: [...keys, key] });
     };
 
-    const everyFile: RepoFile[] = [
-        ...[...MODEL.shared, ...MODEL.fp16.files, ...MODEL.fp32.files].map((file) => ({ repo: MODEL, file })),
-        ...[READER.detector, READER.recogniser].flatMap((repo) => repo.files.map((file) => ({ repo, file }))),
-    ];
-    const pinned = new Map<string, RepoFile>(everyFile.map((wanted) => [urlOf(wanted), wanted]));
     const customCache: CustomCache = {
         match: async (url) => {
             const wanted = pinned.get(url);
@@ -217,7 +224,7 @@ export const createDepot = ({ config, post, importModule }: DepotDeps): Depot =>
         const key = cacheKeyFor(url);
         const cached = blobOf(await storeGet(key));
         const fetched = async (): Promise<Blob> => {
-            const response = await fetch(url);
+            const response = await request(url);
             if (!response.ok) throw new Error(`Could not download transformers.js (HTTP ${response.status})`);
             return response.blob();
         };
@@ -227,7 +234,7 @@ export const createDepot = ({ config, post, importModule }: DepotDeps): Depot =>
             await storePut(key, { blob: source });
             await rememberCacheKey(key);
         }
-        const lib = (await importModule(URL.createObjectURL(new Blob([source], { type: "text/javascript" })))) as Transformers;
+        const lib = (await importModule(new Blob([source], { type: "text/javascript" }))) as Transformers;
         lib.env.allowLocalModels = false;
         lib.env.allowRemoteModels = true;
         lib.env.useBrowserCache = false;

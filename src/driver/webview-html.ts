@@ -20,7 +20,7 @@ const inlineSafe = (js: string): string =>
  */
 const webviewScript = (config: WebviewConfig): string =>
     [
-        "const importModule = (url) => import(url);",
+        "const importModule = (source) => import(URL.createObjectURL(source));",
         `const createDepot = ${createDepot.toString()};`,
         `const createEngine = ${createEngine.toString()};`,
         `const createReader = ${createReader.toString()};`,

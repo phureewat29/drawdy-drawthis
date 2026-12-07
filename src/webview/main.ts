@@ -9,7 +9,7 @@ type Factories = {
     createEngine: typeof createEngine;
     createReader: typeof createReader;
     createPanel: typeof createPanel;
-    importModule: (url: string) => Promise<unknown>;
+    importModule: (source: Blob) => Promise<unknown>;
 };
 
 /** The factories arrive as arguments because each is serialized into the webview on its own (see driver/webview-html.ts). */
