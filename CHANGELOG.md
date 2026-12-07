@@ -52,5 +52,5 @@
   model loading and writing, each line and word it reads and what that
   becomes, the lines of writing read from the photo, what it leaves out and
   why, and each batch it adds to the board.
-- Runs in your browser after a one-time download of about 2.7 GB, which
-  resumes if interrupted and can be removed from the panel.
+- The picture model and word reader download once, resume if interrupted
+  and can be removed from the panel.
