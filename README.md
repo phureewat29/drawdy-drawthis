@@ -2,9 +2,8 @@
 
 **Turn a photo of your notes into a drawing you can edit.**
 
-An extension for
-<a href="https://drawdy.io"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/drawdy-logo-dark.svg"><img src=".github/assets/drawdy-logo-light.svg" alt="Drawdy" height="22"></picture></a>,
-the free whiteboard where people and AI draw together.
+An extension for [Drawdy](https://drawdy.io), the free whiteboard where
+people and AI draw together.
 
 Take a photo of the whiteboard after a meeting, or of a page in your
 notebook, and put it on your Drawdy board. Draw This! draws it again beside
@@ -105,9 +104,9 @@ press **Draw This!** again: each attempt comes out a little different.
 
 1. Open a board on [Drawdy](https://drawdy.io) and click the **Draw This!**
    button on its right edge.
-2. The first time, it asks to download its picture model and word reader,
-   about 2.7 GB. This happens once; after that it opens right away. If the
-   download stops, it picks up where it left off.
+2. The first time, it asks to download its picture model and word reader.
+   This happens once; after that it opens right away. If the download
+   stops, it picks up where it left off.
 3. Select a photo on the board and press **Draw This!**.
 
 You can also right-click a picture and choose **Extension → Draw This!**.
@@ -130,7 +129,8 @@ You can also right-click a picture and choose **Extension → Draw This!**.
   it cannot end is ended for it. After two tries at one place, or six in
   all, it stops there.
 - The model gives its memory back after 15 minutes without a drawing.
-- To free the 2.7 GB, click **Remove model** at the bottom of the panel.
+- To delete the model from your computer, click **Remove model** at the
+  bottom of the panel.
 
 ## Permissions
 
