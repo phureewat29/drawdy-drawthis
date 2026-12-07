@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.1
+
+- Every download now goes through one request that fetches only the
+  model's and word reader's pinned files and transformers.js, and refuses
+  any other address.
+
 ## 1.0.0
 
 - First version. Select a photo of a whiteboard, a page of notes, a CAD
