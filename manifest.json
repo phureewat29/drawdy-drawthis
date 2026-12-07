@@ -1,8 +1,8 @@
 {
     "driverId": "a.drawthis",
     "driverName": "Draw This!",
-    "driverVersion": "0.1.0",
-    "description": "Select a photo of whiteboard notes, a sketch, a CAD drawing or a floor plan and watch it get redrawn beside it with freehand strokes. Runs in your browser.",
+    "driverVersion": "1.0.0",
+    "description": "Select a photo of whiteboard notes, a sketch, a CAD drawing or a floor plan and watch it get redrawn beside it with freehand strokes.",
     "icon": "assets/icon.png",
     "main": "main.js",
     "permissions": ["dom", "scene", "storage"]
