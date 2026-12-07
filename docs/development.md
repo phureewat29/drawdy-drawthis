@@ -46,7 +46,7 @@ it does and how to use it, see the [README](../README.md).
    // later: db.transaction("kv").objectStore("kv").get("a.drawthis\0debug/svg").onsuccess = (e) => console.log(e.target.result.payload.svg);
    ```
 
-6. **Start fresh.** **Remove download** in the panel deletes the model
+6. **Start fresh.** **Remove model** in the panel deletes the model
    files. To also forget the settings, run this in the drawdy.io tab's
    console (it deletes only this extension's entries), then reload:
 

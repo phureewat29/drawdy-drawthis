@@ -146,7 +146,7 @@ export const createPanel = ({ post, document, downloadBytes }: PanelDeps): Panel
     const renderFooter = () => {
         $("footer").hidden = s.setupNeeded !== false || s.engine.phase === "unsupported" || running() || loading();
         $("forget").classList.toggle("danger", s.confirmForget);
-        $("forget").textContent = s.confirmForget ? `Click again to remove ${size()} from this device` : "Remove download";
+        $("forget").textContent = s.confirmForget ? `Click again to remove ${size()} from this device` : "Remove model";
     };
 
     const renderNotice = () => {

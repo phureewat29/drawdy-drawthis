@@ -121,5 +121,5 @@ export const panelBody = (appIcon: string) => `
     <div id="feed" role="log" aria-live="off" aria-label="What the drawing is doing" hidden></div>
   </section>
 </main>
-<footer id="footer" hidden><button id="forget" class="link" type="button">Remove download</button></footer>
+<footer id="footer" hidden><button id="forget" class="link" type="button">Remove model</button></footer>
 `;

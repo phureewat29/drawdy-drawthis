@@ -130,7 +130,7 @@ You can also right-click a picture and choose **Extension → Draw This!**.
   it cannot end is ended for it. After two tries at one place, or six in
   all, it stops there.
 - The model gives its memory back after 15 minutes without a drawing.
-- To free the 2.7 GB, click **Remove download** at the bottom of the panel.
+- To free the 2.7 GB, click **Remove model** at the bottom of the panel.
 
 ## Permissions
 
